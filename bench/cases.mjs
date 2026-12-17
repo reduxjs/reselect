@@ -1,5 +1,13 @@
 import * as base from './.build/reselect-base.mjs'
 import * as current from './.build/reselect.mjs'
+import {
+  ARMS,
+  DISPATCHES,
+  EXPECTED,
+  SCENARIOS,
+  createScenario,
+  createScenarioFloor
+} from './scenarios.mjs'
 import { project } from './workload.mjs'
 
 /**
@@ -449,6 +457,100 @@ const microWeakMapFill = {
   }
 }
 
+/* `createSelector` hot path, end to end: the selector itself in a bare loop,
+ * crossed over three call kinds, 1/2/4 arguments, and both memoizers (used for
+ * `memoize` and `argsMemoize` alike). The first argument is a state object that
+ * holds `items`; the others are primitives read back by one input selector each.
+ *
+ *   - unchanged: the same arguments every call. Only the arguments cache runs.
+ *   - same inputs: a new state object every call, sharing one `items` array. The
+ *     arguments cache misses, the input selectors run, the results cache hits.
+ *   - changed inputs: a new state with its own `items` every call. Both caches
+ *     miss and the result function runs.
+ *
+ * Calls rotate through a pool of POOL states. `weakMapMemoize` would hit on the
+ * second lap, so its caches are cleared each time the pool wraps (arguments cache
+ * for `same inputs`, both for `changed inputs`). That costs one `clearCache` per
+ * POOL calls in both variants. `lruMemoize` at `maxSize` 1 misses anyway. */
+
+const POOL = 1000
+
+const hotPathKinds = [
+  { kind: 'unchanged', sharedItems: true, expected: () => 1 },
+  { kind: 'same inputs', sharedItems: true, expected: () => 1 },
+  {
+    kind: 'changed inputs',
+    sharedItems: false,
+    // Every call recomputes, the priming pass included.
+    expected: (ticks, config) =>
+      config.callsPerTick + ticks * config.callsPerTick
+  }
+]
+
+const createHotPathShape = (
+  memoizer,
+  { kind, sharedItems, expected },
+  arity
+) => ({
+  name: `createSelector ${memoizer}: ${kind} (${arity} arg${arity === 1 ? '' : 's'})`,
+  kind: 'micro',
+  expected,
+  create: ({ createSelector, lruMemoize }, count) => {
+    const inputs = [
+      state => state.items,
+      ...Array.from(
+        { length: arity - 1 },
+        (_, i) =>
+          (_state, ...extra) =>
+            extra[i]
+      )
+    ]
+    const combiner = (items, ...extra) => {
+      count()
+      return items.length + extra.length
+    }
+    const selector =
+      memoizer === 'lruMemoize'
+        ? createSelector(inputs, combiner, {
+            memoize: lruMemoize,
+            argsMemoize: lruMemoize
+          })
+        : createSelector(inputs, combiner)
+
+    const sharedItemsArray = [{ id: 0 }]
+    const states = Array.from({ length: POOL }, () => ({
+      items: sharedItems ? sharedItemsArray : [{ id: 0 }],
+      unrelated: 0
+    }))
+    const [a1, a2, a3] = [1, 2, 3]
+    const clearArgs = memoizer === 'weakMapMemoize' && kind === 'same inputs'
+    const clearBoth = memoizer === 'weakMapMemoize' && kind === 'changed inputs'
+    let index = 0
+
+    const next = () => {
+      if (kind === 'unchanged') return states[0]
+      index += 1
+      if (index === POOL) {
+        index = 0
+        if (clearArgs || clearBoth) selector.clearCache()
+        if (clearBoth) selector.memoizedResultFunc.clearCache()
+      }
+      return states[index]
+    }
+
+    if (arity === 1) return () => selector(next())
+    if (arity === 2) return () => selector(next(), a1)
+    return () => selector(next(), a1, a2, a3)
+  }
+})
+
+const createSelectorHotPath = ['weakMapMemoize', 'lruMemoize'].flatMap(
+  memoizer =>
+    hotPathKinds.flatMap(kind =>
+      [1, 2, 4].map(arity => createHotPathShape(memoizer, kind, arity))
+    )
+)
+
 const shapes = [
   oneInput,
   threeInputs,
@@ -465,7 +567,8 @@ const shapes = [
   microLruMissEvict,
   microLruResultEqualitySingleton,
   microLruResultEqualityLru,
-  microLruResultEqualityRealistic
+  microLruResultEqualityRealistic,
+  ...createSelectorHotPath
 ]
 
 /* Floors. Not proposals — no introspection, no configurable memoization, no
@@ -577,7 +680,7 @@ const wrap = (shape, run, recomputations, variant) => ({
  * `instantiate()` builds a fresh selector and a fresh counter; the harness calls
  * it once per round so no round inherits the previous round's cache.
  */
-export const cases = [
+const hotPathCases = () => [
   ...shapes.flatMap(shape =>
     implementations.map(({ variant, module }) => ({
       name: shape.name,
@@ -624,3 +727,92 @@ export const cases = [
     }))
   )
 ]
+
+/* Scenario set (`--set=scenarios`): one selector shared by N components, from
+ * `scenarios.mjs`. One call is one dispatch plus one render pass over all N
+ * components, so ns/call here is ns per pass; divide by N for ns per selector
+ * call. Kept out of the default set so the hot-path numbers stay comparable,
+ * since adding ~300 closures changes the timed call site for every case.
+ *
+ * `--sizes=10,30,100,300` picks N (default 10 and 100). */
+
+const SCENARIO_PASSES_PER_TICK = 10
+
+const flagValue = name =>
+  process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
+
+const SET = flagValue('set') ?? 'hot-path'
+const SIZES = (flagValue('sizes') ?? '10,100').split(',').map(Number)
+
+const passes = (ticks, config) => config.callsPerTick * (1 + ticks)
+
+const scenarioCases = () => {
+  const shapeCases = SCENARIOS.flatMap(scenario =>
+    DISPATCHES.flatMap(dispatch =>
+      ARMS.flatMap(arm =>
+        SIZES.flatMap(n => {
+          const { recomputations } = EXPECTED(scenario, dispatch, arm, n)
+          const name = `${scenario.name} / ${dispatch} / ${arm} / N=${n}`
+          return implementations.map(({ variant, module }) => ({
+            name,
+            kind: 'micro',
+            variant,
+            callsPerTick: SCENARIO_PASSES_PER_TICK,
+            expected: (ticks, config) =>
+              recomputations[0] +
+              (passes(ticks, config) - 1) * recomputations[1],
+            instantiate: () => {
+              const instance = createScenario(
+                module,
+                scenario,
+                dispatch,
+                arm,
+                n
+              )
+              return {
+                name,
+                kind: 'micro',
+                variant,
+                run: instance.pass,
+                recomputations: instance.recomputations
+              }
+            }
+          }))
+        })
+      )
+    )
+  )
+
+  // Controls: the dispatch and the render loop with a plain property read in
+  // place of the selector, base and current running the same function. They
+  // also price the part of each pass that is not `reselect`.
+  const floorCases = ['todo', 'category'].flatMap(family =>
+    DISPATCHES.flatMap(dispatch =>
+      SIZES.flatMap(n => {
+        const name = `floor: ${family} / ${dispatch} / N=${n}`
+        return ['base', 'current'].map(variant => ({
+          name,
+          kind: 'micro',
+          variant,
+          isControl: true,
+          callsPerTick: SCENARIO_PASSES_PER_TICK,
+          expected: passes,
+          instantiate: () => {
+            const instance = createScenarioFloor(family, dispatch, n)
+            return {
+              name,
+              kind: 'micro',
+              variant,
+              run: instance.pass,
+              recomputations: instance.recomputations
+            }
+          }
+        }))
+      })
+    )
+  )
+
+  return [...shapeCases, ...floorCases]
+}
+
+export const cases = SET === 'scenarios' ? scenarioCases() : hotPathCases()

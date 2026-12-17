@@ -141,13 +141,21 @@ function collectGarbage() {
   return false
 }
 
+/**
+ * Calls per tick. The scenario cases make one call a whole render pass over N
+ * components, so they set a smaller count than the workload's.
+ */
+const callsPerTick = descriptor =>
+  descriptor.callsPerTick ?? config.callsPerTick
+
 /** One round: build a fresh case, replay the script, return time and recomputations. */
 function runRound(descriptor, props, ticks) {
   const instance = descriptor.instantiate()
+  const calls = callsPerTick(descriptor)
   let state = createInitialState()
 
   // Prime the cache so the round measures steady state rather than N misses.
-  for (let call = 0; call < config.callsPerTick; call += 1) {
+  for (let call = 0; call < calls; call += 1) {
     instance.run(state, props[call])
   }
 
@@ -168,7 +176,7 @@ function runRound(descriptor, props, ticks) {
 
   if (descriptor.kind === 'micro') {
     for (let tick = 0; tick < ticks; tick += 1) {
-      for (let call = 0; call < config.callsPerTick; call += 1) {
+      for (let call = 0; call < calls; call += 1) {
         instance.run(state, props[call])
       }
     }
@@ -176,7 +184,7 @@ function runRound(descriptor, props, ticks) {
     for (let tick = 0; tick < ticks; tick += 1) {
       state = applyTick(state, tick)
 
-      for (let call = 0; call < config.callsPerTick; call += 1) {
+      for (let call = 0; call < calls; call += 1) {
         instance.run(state, props[call])
       }
     }
@@ -339,9 +347,12 @@ function measureAll(props, ticksByName) {
       minMs: min,
       medianMs: median(rounds),
       minNoise: Math.abs(Math.min(...halfA) - Math.min(...halfB)) / min,
-      nsPerCall: (min * 1e6) / (ticks * config.callsPerTick),
+      nsPerCall: (min * 1e6) / (ticks * callsPerTick(descriptor)),
       recomputations: recomputations[index],
-      expected: descriptor.expected(ticks, config)
+      expected: descriptor.expected(ticks, {
+        ...config,
+        callsPerTick: callsPerTick(descriptor)
+      })
     }
   })
 
