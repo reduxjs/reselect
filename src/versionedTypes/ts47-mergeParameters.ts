@@ -10,15 +10,18 @@ import type { AnyFunction } from '../types'
  *
  * @internal
  */
-type LongestTuple<ArrayOfTuples extends readonly unknown[][]> =
-  ArrayOfTuples extends [infer FirstArray extends unknown[]]
-    ? FirstArray
-    : ArrayOfTuples extends [
-          infer FirstArray,
-          ...infer RestArrays extends unknown[][]
-        ]
-      ? LongerOfTwo<FirstArray, LongestTuple<RestArrays>>
-      : never
+type LongestTuple<
+  ArrayOfTuples extends readonly unknown[][],
+  Longest = never
+> = ArrayOfTuples extends [
+  infer FirstArray extends unknown[],
+  ...infer RestArrays extends unknown[][]
+]
+  ? LongestTuple<
+      RestArrays,
+      [Longest] extends [never] ? FirstArray : LongerOfTwo<Longest, FirstArray>
+    >
+  : Longest
 
 /**
  * Determines the longer of two array types.
@@ -70,11 +73,14 @@ type ElementsAtGivenIndex<
  *
  * @internal
  */
-type Intersect<Tuple extends readonly unknown[]> = Tuple extends []
-  ? unknown
+type Intersect<
+  Tuple extends readonly unknown[],
+  Acc = unknown
+> = Tuple extends []
+  ? Acc
   : Tuple extends [infer Head, ...infer Tail]
-    ? Head & Intersect<Tail>
-    : Tuple[number]
+    ? Intersect<Tail, Acc & Head>
+    : Acc & Tuple[number]
 
 /**
  * Merges a tuple of arrays into a single tuple, intersecting types at each index.
