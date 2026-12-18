@@ -697,14 +697,6 @@ export type UnionToIntersection<Union> =
     : never
 
 /**
- * Code to convert a union of values into a tuple.
- * @see {@link https://stackoverflow.com/a/55128956/62937 Source}
- *
- * @internal
- */
-type Push<T extends any[], V> = [...T, V]
-
-/**
  * @see {@link https://stackoverflow.com/a/55128956/62937 Source}
  *
  * @internal
@@ -720,11 +712,11 @@ type LastOf<T> =
  *
  * @internal
  */
-export type TuplifyUnion<
-  T,
-  L = LastOf<T>,
-  N = [T] extends [never] ? true : false
-> = true extends N ? [] : Push<TuplifyUnion<Exclude<T, L>>, L>
+export type TuplifyUnion<T, R extends any[] = []> = [T] extends [never]
+  ? R
+  : LastOf<T> extends infer L
+    ? TuplifyUnion<Exclude<T, L>, [L, ...R]>
+    : never
 
 /**
  * Converts "the values of an object" into a tuple, like a type-level `Object.values()`
