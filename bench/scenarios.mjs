@@ -13,7 +13,25 @@
  */
 
 export const DISPATCHES = ['unrelated', 'one changed', 'item added']
-export const ARMS = ['weakMap', 'lru 1', 'lru K', 'per component']
+/**
+ * `weakMap, no args cache` passes a passthrough `argsMemoize`, so every call
+ * runs the input selectors and goes straight to the results cache. It prices
+ * the arguments cache for a shared selector, whose arguments differ on almost
+ * every call. The `+ resultEquality` arms add a shallow `resultEqualityCheck`.
+ * `per component` gives each component its own `lru 1` selector (the old
+ * `useMemo` factory pattern); `per component, weakMap` does the same with the
+ * default `createSelector`.
+ */
+export const ARMS = [
+  'weakMap',
+  'weakMap, no args cache',
+  'weakMap + resultEquality',
+  'lru 1',
+  'lru K',
+  'per component',
+  'per component, weakMap',
+  'per component, weakMap + resultEquality'
+]
 
 export const ITEM_COUNT = 1000
 export const CATEGORIES = 5
@@ -92,8 +110,28 @@ const categoryDispatch = {
  * Builds the selector factory for one arm. `lru K` gives both caches room for
  * every distinct argument list in a pass: N ids, or CATEGORIES categories.
  */
+const shallowEqual = (a, b) => {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  for (const key of keys) if (a[key] !== b[key]) return false
+  return true
+}
+
+const passthrough = fn => fn
+
 const arming = ({ createSelector, lruMemoize }, arm, k) => {
-  if (arm === 'weakMap') return createSelector
+  if (arm === 'weakMap' || arm === 'per component, weakMap')
+    return createSelector
+  if (arm === 'weakMap, no args cache')
+    return (inputs, combiner) =>
+      createSelector(inputs, combiner, { argsMemoize: passthrough })
+  if (arm.endsWith('+ resultEquality'))
+    return (inputs, combiner) =>
+      createSelector(inputs, combiner, {
+        memoizeOptions: { resultEqualityCheck: shallowEqual }
+      })
   const maxSize = arm === 'lru K' ? k : 1
   return (inputs, combiner) =>
     createSelector(inputs, combiner, {
@@ -204,7 +242,7 @@ export const createScenario = (module, scenario, dispatch, arm, n) => {
   const dispatcher = (isTodo ? todoDispatch : categoryDispatch)[dispatch]
   let state = isTodo ? todoState(n) : categoryState()
 
-  const perComponent = arm === 'per component'
+  const perComponent = arm.startsWith('per component')
   const shared = perComponent ? null : scenario.build(make, count)
   const selectors = perComponent
     ? Array.from({ length: n }, () => scenario.build(make, count))
@@ -280,6 +318,7 @@ export const createScenarioFloor = (family, dispatch, n) => {
     newRefs: () => newRefs
   }
 }
+
 /**
  * Counts for the first pass (cold caches) and for every pass after it, as
  * `{ recomputations: [first, steady], newRefs: [first, steady] }`.
@@ -288,6 +327,41 @@ export const createScenarioFloor = (family, dispatch, n) => {
  * it always counts as a new reference.
  */
 export const EXPECTED = (scenario, dispatch, arm, n) => {
+  // Both use `weakMapMemoize` for the results, so they recompute as `weakMap`
+  // does. `weakMapMemoize` keeps one last result per cache, not per key, so on
+  // a shared selector `resultEqualityCheck` compares against the previous
+  // call's result for a different argument and never matches.
+  if (arm === 'weakMap, no args cache' || arm === 'weakMap + resultEquality')
+    return baseExpected(scenario, dispatch, 'weakMap', n)
+  if (arm === 'per component, weakMap')
+    return baseExpected(scenario, dispatch, 'per component', n)
+  if (arm === 'per component, weakMap + resultEquality') {
+    const counts = baseExpected(scenario, dispatch, 'per component', n)
+    const unrelated = dispatch === 'unrelated'
+    // Equal results keep their reference: only the changed todo's component
+    // (or the newly mounted one) re-renders, and for categories only the
+    // components of the one category that changed. Sizes are multiples of
+    // CATEGORIES, so each category has n / CATEGORIES components.
+    if (scenario.name === 'todo by id, derived')
+      return { ...counts, newRefs: [n, unrelated ? 0 : 1] }
+    if (scenario.name.startsWith('items by category'))
+      return { ...counts, newRefs: [n, unrelated ? 0 : n / CATEGORIES] }
+    // The inner filter keeps its old array for unchanged categories, so the
+    // outer count recomputes only for the changed category's components.
+    if (scenario.name === 'count by category (composed)')
+      return {
+        ...counts,
+        recomputations: [
+          counts.recomputations[0],
+          unrelated ? 0 : n + n / CATEGORIES
+        ]
+      }
+    return counts
+  }
+  return baseExpected(scenario, dispatch, arm, n)
+}
+
+const baseExpected = (scenario, dispatch, arm, n) => {
   const c = CATEGORIES
   const unrelated = dispatch === 'unrelated'
   const pair = (recomputations, newRefs) => ({ recomputations, newRefs })
@@ -330,5 +404,3 @@ export const EXPECTED = (scenario, dispatch, arm, n) => {
   }
   throw new Error(`no expected counts for ${scenario.name}`)
 }
-void changedUnused
-function changedUnused() {}

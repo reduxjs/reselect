@@ -148,8 +148,17 @@ function collectGarbage() {
 const callsPerTick = descriptor =>
   descriptor.callsPerTick ?? config.callsPerTick
 
+/**
+ * V8 keeps every `WeakRef` target created or dereferenced in the current job
+ * alive until the job ends, and `resultEqualityCheck` makes a `WeakRef` per
+ * recomputation. Starting each round in a new job lets those targets be
+ * collected; run synchronously, the scenario set runs out of memory.
+ */
+const nextJob = () => new Promise(resolve => setImmediate(resolve))
+
 /** One round: build a fresh case, replay the script, return time and recomputations. */
-function runRound(descriptor, props, ticks) {
+async function runRound(descriptor, props, ticks) {
+  await nextJob()
   const instance = descriptor.instantiate()
   const calls = callsPerTick(descriptor)
   let state = createInitialState()
@@ -221,7 +230,7 @@ const clamp = value => Math.min(MAX_TICKS, Math.max(MIN_TICKS, value))
  * which is how it was caught. Doing the work for both sides costs a few seconds
  * and removes the effect.
  */
-function calibrate(props) {
+async function calibrate(props) {
   const measured = new Map()
 
   if (FIXED_TICKS > 0) {
@@ -237,14 +246,14 @@ function calibrate(props) {
     let pilot = Infinity
     // The first two are thrown away; they are what teaches the optimiser.
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      const { elapsed } = runRound(descriptor, props, CALIBRATION_TICKS)
+      const { elapsed } = await runRound(descriptor, props, CALIBRATION_TICKS)
       if (attempt >= 2) pilot = Math.min(pilot, elapsed)
     }
 
     const estimate = clamp(
       Math.round(CALIBRATION_TICKS * (TARGET_ROUND_MS / Math.max(pilot, 0.01)))
     )
-    const { elapsed } = runRound(descriptor, props, estimate)
+    const { elapsed } = await runRound(descriptor, props, estimate)
 
     measured.set(
       descriptor,
@@ -297,14 +306,14 @@ const median = values => {
     : (sorted[middle - 1] + sorted[middle]) / 2
 }
 
-function measureAll(props, ticksByName) {
+async function measureAll(props, ticksByName) {
   const samples = cases.map(() => [])
   const recomputations = cases.map(() => 0)
 
   for (let round = 0; round < WARMUP_ROUNDS + ROUNDS; round += 1) {
     for (const index of roundOrder(round)) {
       const descriptor = cases[index]
-      const { elapsed, recomputations: count } = runRound(
+      const { elapsed, recomputations: count } = await runRound(
         descriptor,
         props,
         ticksByName.get(descriptor.name)
@@ -372,7 +381,7 @@ const pairOf = (results, result) =>
 
 /* ---------------------------------------------------------------- child mode */
 
-function measureOnce() {
+async function measureOnce() {
   const exposedGc = collectGarbage()
   const props = createProps()
 
@@ -389,8 +398,8 @@ function measureOnce() {
     )
   }
 
-  const ticksByName = calibrate(props)
-  const results = measureAll(props, ticksByName)
+  const ticksByName = await calibrate(props)
+  const results = await measureAll(props, ticksByName)
 
   console.error('')
   console.error(
@@ -665,7 +674,7 @@ function reportRecomputations(runs) {
 }
 
 if (process.argv.includes('--child')) {
-  measureOnce()
+  await measureOnce()
 } else {
   const runs = spawnChildren()
   if (runs.length === REPEAT) report(runs)

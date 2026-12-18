@@ -734,7 +734,8 @@ const hotPathCases = () => [
  * call. Kept out of the default set so the hot-path numbers stay comparable,
  * since adding ~300 closures changes the timed call site for every case.
  *
- * `--sizes=10,30,100,300` picks N (default 10 and 100). */
+ * `--sizes=10,30,100,300` picks N (default 10 and 100). `--scenarios=`,
+ * `--dispatches=` and `--arms=` pick subsets by name. */
 
 const SCENARIO_PASSES_PER_TICK = 10
 
@@ -743,13 +744,34 @@ const flagValue = name =>
 
 const SET = flagValue('set') ?? 'hot-path'
 const SIZES = (flagValue('sizes') ?? '10,100').split(',').map(Number)
+// `|`-separated, since arm and scenario names contain commas. Unlike `--filter`,
+// these drop cases instead of running them at keepalive ticks, which matters
+// at large N where `lru K` costs O(N²) per pass.
+const listFlag = name => flagValue(name)?.split('|')
+const ARM_FILTER = listFlag('arms')
+const SCENARIO_FILTER = listFlag('scenarios')
+const DISPATCH_FILTER = listFlag('dispatches')
+const dispatches = DISPATCHES.filter(
+  dispatch => !DISPATCH_FILTER || DISPATCH_FILTER.includes(dispatch)
+)
+const FAMILIES = [
+  ...new Set(
+    SCENARIOS.filter(
+      scenario => !SCENARIO_FILTER || SCENARIO_FILTER.includes(scenario.name)
+    ).map(scenario => scenario.family)
+  )
+]
 
 const passes = (ticks, config) => config.callsPerTick * (1 + ticks)
 
 const scenarioCases = () => {
-  const shapeCases = SCENARIOS.flatMap(scenario =>
-    DISPATCHES.flatMap(dispatch =>
-      ARMS.flatMap(arm =>
+  const scenarios = SCENARIOS.filter(
+    scenario => !SCENARIO_FILTER || SCENARIO_FILTER.includes(scenario.name)
+  )
+  const arms = ARMS.filter(arm => !ARM_FILTER || ARM_FILTER.includes(arm))
+  const shapeCases = scenarios.flatMap(scenario =>
+    dispatches.flatMap(dispatch =>
+      arms.flatMap(arm =>
         SIZES.flatMap(n => {
           const { recomputations } = EXPECTED(scenario, dispatch, arm, n)
           const name = `${scenario.name} / ${dispatch} / ${arm} / N=${n}`
@@ -786,8 +808,8 @@ const scenarioCases = () => {
   // Controls: the dispatch and the render loop with a plain property read in
   // place of the selector, base and current running the same function. They
   // also price the part of each pass that is not `reselect`.
-  const floorCases = ['todo', 'category'].flatMap(family =>
-    DISPATCHES.flatMap(dispatch =>
+  const floorCases = FAMILIES.flatMap(family =>
+    dispatches.flatMap(dispatch =>
       SIZES.flatMap(n => {
         const name = `floor: ${family} / ${dispatch} / N=${n}`
         return ['base', 'current'].map(variant => ({

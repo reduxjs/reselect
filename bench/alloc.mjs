@@ -25,7 +25,7 @@ const WARMUP = 20_000
  */
 const SCENARIO_CALLS = 4_000
 const SCENARIO_WARMUP = 200
-const SCENARIO_MIN_CALLS = 250
+const SCENARIO_MIN_CALLS = 8
 const SAMPLES = 5
 const FILTER =
   process.argv.find(arg => arg.startsWith('--filter='))?.slice(9) ?? ''
@@ -38,18 +38,28 @@ if (typeof gc !== 'function') {
 const MIN_CALLS = 1_000
 
 /**
+ * V8 keeps every `WeakRef` target created or dereferenced in the current job
+ * alive until the job ends. `resultEqualityCheck` makes a `WeakRef` per
+ * recomputation, so one synchronous run over every case runs out of memory.
+ * Yielding to the event loop between windows ends the job.
+ */
+const nextJob = () => new Promise(resolve => setImmediate(resolve))
+
+/**
  * Returns the smallest per-call reading over SAMPLES windows. A case that
  * allocates enough to collect inside the window is retried with half as many
  * calls, down to MIN_CALLS.
  */
-const measure = (
+const measure = async (
   run,
   { start = CALLS, warmup = WARMUP, min = MIN_CALLS } = {}
 ) => {
   for (let i = 0; i < warmup; i++) run()
+  await nextJob()
   for (let calls = start; calls >= min; calls = Math.floor(calls / 2)) {
     const readings = []
     for (let sample = 0; sample < SAMPLES; sample++) {
+      await nextJob()
       gc()
       const profiler = new GCProfiler()
       profiler.start()
@@ -65,14 +75,25 @@ const measure = (
 }
 
 const noop = () => undefined
-const floor = measure(noop).bytes
+const floor = (await measure(noop)).bytes
 
-const rows = []
-for (const descriptor of cases) {
-  if (descriptor.kind !== 'micro') continue
-  if (FILTER && !descriptor.name.includes(FILTER)) continue
+/** `--survey`: the current bundle only, skipping the base copy of each shape. */
+const SURVEY = process.argv.includes('--survey')
+
+const selected = cases.filter(
+  descriptor =>
+    descriptor.kind === 'micro' &&
+    (!FILTER || descriptor.name.includes(FILTER)) &&
+    (!SURVEY || descriptor.variant !== 'base')
+)
+
+// Rows print as each case finishes, so a long run shows progress.
+const width = Math.max(...selected.map(({ name }) => name.length))
+console.log(`empty-loop floor ${floor.toFixed(2)} B/call (subtracted)`)
+console.log(`${'case'.padEnd(width)}  variant  B/call   window`)
+for (const descriptor of selected) {
   const instance = descriptor.instantiate()
-  const { bytes, calls } = measure(
+  const { bytes, calls } = await measure(
     instance.run,
     descriptor.callsPerTick === undefined
       ? undefined
@@ -82,20 +103,9 @@ for (const descriptor of cases) {
           min: SCENARIO_MIN_CALLS
         }
   )
-  rows.push({
-    name: descriptor.name,
-    variant: descriptor.variant,
-    calls,
-    bytes: bytes === null ? null : Math.max(0, bytes - floor)
-  })
-}
-
-const width = Math.max(...rows.map(row => row.name.length))
-console.log(`empty-loop floor ${floor.toFixed(2)} B/call (subtracted)`)
-console.log(`${'case'.padEnd(width)}  variant  B/call   window`)
-for (const row of rows) {
-  const bytes = row.bytes === null ? 'gc in window' : row.bytes.toFixed(1)
+  const shown =
+    bytes === null ? 'gc in window' : Math.max(0, bytes - floor).toFixed(1)
   console.log(
-    `${row.name.padEnd(width)}  ${row.variant.padEnd(7)}  ${bytes.padStart(6)}   ${row.calls}`
+    `${descriptor.name.padEnd(width)}  ${descriptor.variant.padEnd(7)}  ${shown.padStart(6)}   ${calls}`
   )
 }
