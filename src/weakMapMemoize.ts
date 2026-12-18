@@ -140,10 +140,10 @@ export interface WeakMapMemoizeOptions<Result = any> {
 }
 
 /**
- * Derefences the argument if it is a Ref. Else if it is a value already, return it.
+ * Dereferences the argument if it is a Ref. Else if it is a value already, return it.
  *
  * @param r - the object to maybe deref
- * @returns The derefenced value if the argument is a Ref, else the argument value itself.
+ * @returns The dereferenced value if the argument is a Ref, else the argument value itself.
  */
 function maybeDeref(r: any) {
   if (r instanceof Ref) {
