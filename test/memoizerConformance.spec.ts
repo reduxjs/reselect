@@ -162,7 +162,7 @@ export const MEMOIZERS: MemoizerEntry[] = [
     },
     knownGaps: {
       perKeyResultEquality:
-        'one last result per cache, not per key, so the check compares against the previous call for another key',
+        'compares only against the same key under the previous first argument, not against every cached result',
       maxSizeBound:
         'generations flip after maxSize tuples, so up to 2 * maxSize results are kept',
       maxSizeObjectOnly:
@@ -369,6 +369,24 @@ describe.each(MEMOIZERS)('$name conformance', entry => {
       const { memoized } = create()
       const first = memoized({ value: 1 })
       expect(memoized({ value: 2 })).not.toBe(first)
+      expect(memoized.resultsCount()).toBe(2)
+    })
+
+    test("matches the same key's equal result after the first argument changes", () => {
+      const func = vi.fn((state: Record<string, number>, key: string) => ({
+        value: state[key]
+      }))
+      const memoized = entry.create(func as AnyFn, {
+        resultEqualityCheck: byValue,
+        maxSize: 10
+      })
+      const state1 = { a: 1, b: 2 }
+      const a = memoized(state1, 'a')
+      const b = memoized(state1, 'b')
+      const state2 = { a: 1, b: 2, c: 3 }
+      expect(memoized(state2, 'a')).toBe(a)
+      expect(memoized(state2, 'b')).toBe(b)
+      expect(func).toHaveBeenCalledTimes(4)
       expect(memoized.resultsCount()).toBe(2)
     })
 
