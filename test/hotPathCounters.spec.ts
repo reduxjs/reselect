@@ -471,10 +471,7 @@ describe.skipIf(!gc)('cache entries kept', () => {
     ).toBeLessThanOrEqual(MAX_SIZE)
   })
 
-  // Only primitive insertions count towards `maxSize`, so a tuple made only
-  // of objects never flips generations. While the objects stay reachable,
-  // every result is retained.
-  test.fails('weakMapMemoize with maxSize bounds tuples made only of live objects', async () => {
+  test('weakMapMemoize with maxSize bounds tuples made only of live objects', async () => {
     const memoized = weakMapMemoize((key: object) => ({ key }), {
       maxSize: MAX_SIZE
     })

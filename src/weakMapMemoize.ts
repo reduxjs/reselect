@@ -108,7 +108,8 @@ export interface WeakMapMemoizeOptions<Result = any> {
    */
   resultEqualityCheck?: EqualityFn<Result>
   /**
-   * Bounds how many results are retained for primitive arguments. By default
+   * Bounds how many results are retained. Every distinct argument tuple
+   * counts once, whatever its argument types. By default
    * the cache grows without limit: object arguments are held in `WeakMap`s
    * and released by garbage collection, but primitive arguments are held in
    * regular `Map`s and are retained until {@linkcode DefaultMemoizeFields.clearCache clearCache}
@@ -236,8 +237,8 @@ export function weakMapMemoize<Func extends AnyFunction>(
   const { resultEqualityCheck, maxSize } = options
 
   // Generational bounding for `maxSize`: `prevNode` holds the demoted cache
-  // tree, `insertionCount` counts primitive-Map insertions into the current
-  // tree. Reaching `maxSize` flips generations at the end of that call.
+  // tree, `insertionCount` counts tuples added to the current tree. Reaching
+  // `maxSize` flips generations at the end of that call.
   const useGenerations = maxSize !== undefined
   if (useGenerations && (!Number.isInteger(maxSize) || maxSize < 1)) {
     throw new TypeError(
@@ -295,7 +296,6 @@ export function weakMapMemoize<Func extends AnyFunction>(
         if (primitiveNode === undefined) {
           cacheNode = createCacheNode()
           primitiveCache.set(arg, cacheNode)
-          insertionCount++
 
           if (process.env.NODE_ENV !== 'production') {
             // A single primitive `Map` growing past the threshold means this
@@ -330,6 +330,12 @@ export function weakMapMemoize<Func extends AnyFunction>(
     if (cacheNode.s === TERMINATED) {
       return cacheNode.v
     }
+
+    // One count per tuple that has no result in the current tree, whatever
+    // its argument types, so `maxSize` bounds tuples rather than `Map`
+    // insertions. It is counted before computing, so tuples whose calls throw
+    // still count toward the next flip.
+    insertionCount++
 
     // The current tree has no result, but the previous generation might.
     // This probe only runs on a miss, so the hit path above is untouched.
