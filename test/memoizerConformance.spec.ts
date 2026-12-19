@@ -164,11 +164,9 @@ export const MEMOIZERS: MemoizerEntry[] = [
       perKeyResultEquality:
         'one last result per cache, not per key, so the check compares against the previous call for another key',
       maxSizeBound:
-        'generations flip after maxSize primitive insertions, so up to 2 * maxSize results are kept',
-      maxSizeRecent:
-        'every primitive argument counts as one insertion, so tuples with several primitives fill a generation early',
+        'generations flip after maxSize tuples, so up to 2 * maxSize results are kept',
       maxSizeObjectOnly:
-        'only primitive insertions count toward maxSize, so object-only tuples never flip generations'
+        'object-only tuples count toward maxSize, but as with primitive tuples up to 2 * maxSize results are kept'
     }
   },
   {
