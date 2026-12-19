@@ -361,6 +361,28 @@ Also note that if the shared selector composes an expensive selector that only d
 
 Yes! Reselect is now written in TypeScript itself, so they should Just Work™.
 
+## Can a selector's return type depend on an argument?
+
+For a direct lookup, use a plain generic function. `createSelector.withTypes` sets the state type; it does not make the resulting selector generic over its other arguments. A lookup that returns a value already in state does not need memoization.
+
+```ts
+type RootState = {
+  formValues: {
+    goal: { target: number }
+    profile: { name: string }
+  }
+}
+
+function selectFormValues<Key extends keyof RootState['formValues']>(
+  state: RootState,
+  key: Key
+): RootState['formValues'][Key] {
+  return state.formValues[key]
+}
+```
+
+`selectFormValues(state, 'goal')` returns `{ target: number }`, while `selectFormValues(state, 'profile')` returns `{ name: string }`.
+
 ## I am seeing a TypeScript error: `Type instantiation is excessively deep and possibly infinite`
 
 Starting in 5.0.0 you should be able to nest up to 30 selectors, but in case you still run into this issue, you can refer to <Link to='https://github.com/reduxjs/reselect/issues/534#issuecomment-956708953'>this
