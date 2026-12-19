@@ -87,6 +87,29 @@ describe('Basic selector behavior', () => {
     expect(selector.recomputations()).toBe(2)
   })
 
+  test('accepts undefined options after an array of input selectors', () => {
+    const selector = createSelector(
+      [(state: StateA) => state.a],
+      a => a * 2,
+      undefined
+    )
+
+    expect(selector({ a: 2 })).toBe(4)
+    expect(selector({ a: 2 })).toBe(4)
+    expect(selector.recomputations()).toBe(1)
+  })
+
+  test('rejects an undefined result function', () => {
+    const selectA = (state: StateA) => state.a
+    const message =
+      'createSelector expects an output function after the inputs, but received: [undefined]'
+
+    // @ts-expect-error Missing result function
+    expect(() => createSelector([selectA], undefined)).toThrow(message)
+    // @ts-expect-error Missing result function
+    expect(() => createSelector(selectA, selectA, undefined)).toThrow(message)
+  })
+
   test('basic selector invalid input selector', () => {
     expect(() =>
       createSelector(

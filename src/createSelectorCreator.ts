@@ -341,6 +341,15 @@ export function createSelectorCreator<
       OverrideArgsMemoizeFunction
     > = {}
 
+    // Only the array overload has an unambiguous optional third argument.
+    if (
+      createSelectorArgs.length === 3 &&
+      createSelectorArgs[2] === undefined &&
+      Array.isArray(createSelectorArgs[0])
+    ) {
+      createSelectorArgs.pop()
+    }
+
     // Normally, the result func or "combiner" is the last arg
     let resultFunc = createSelectorArgs.pop() as
       | Combiner<InputSelectors, Result>
