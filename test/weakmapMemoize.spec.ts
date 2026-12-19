@@ -386,13 +386,18 @@ describe('weakMapMemoize integration with resultEqualityCheck', () => {
       // Produce a result and register it for finalization, then drop every
       // strong reference to it (and to the argument that keys its cache node)
       // by keeping them scoped to this IIFE, so it becomes eligible for GC.
+      // The memoizer holds the cache nodes for the last two distinct first
+      // arguments, so two more calls are needed before the first is released.
       ;(() => {
         registry.register(selectSet({ id: 1 }), 1)
+        selectSet({ id: 2 })
+        selectSet({ id: 3 })
+        // The mock records its arguments, which include the first result.
+        resultEqualityCheck.mockClear()
       })()
 
       // Give the garbage collector several passes, yielding to the event loop
-      // between them so the finalization callback can fire. Once collected,
-      // `lastResult` is a cleared `WeakRef`.
+      // between them so the finalization callback can fire.
       for (let i = 0; i < 10 && !collected; i++) {
         global.gc!()
         await new Promise(resolve => setTimeout(resolve, 10))

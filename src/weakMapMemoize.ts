@@ -13,26 +13,6 @@ import type {
   Simplify
 } from './types'
 
-class StrongRef<T> {
-  constructor(private value: T) {}
-  deref() {
-    return this.value
-  }
-}
-
-/**
- * @returns The {@linkcode StrongRef} if {@linkcode WeakRef} is not available.
- *
- * @since 5.1.2
- * @internal
- */
-const getWeakRef = () =>
-  typeof WeakRef === 'undefined'
-    ? (StrongRef as unknown as typeof WeakRef)
-    : WeakRef
-
-const Ref = /* @__PURE__ */ getWeakRef()
-
 const UNTERMINATED = 0
 const TERMINATED = 1
 
@@ -86,6 +66,25 @@ function createCacheNode<T>(): CacheNode<T> {
 }
 
 /**
+ * Looks up the child of a cache node for one argument, without creating it.
+ */
+function getChild<T>(
+  node: CacheNode<T>,
+  arg: unknown
+): CacheNode<T> | undefined {
+  if (typeof arg === 'function' || (typeof arg === 'object' && arg !== null)) {
+    const objectCache = node.o
+    return objectCache === null ? undefined : objectCache.get(arg)
+  }
+  const primitiveCache = node.p
+  return primitiveCache === null
+    ? undefined
+    : primitiveCache.get(
+        arg as string | number | null | void | symbol | boolean
+      )
+}
+
+/**
  * Configuration options for a memoization function utilizing `WeakMap` for
  * its caching mechanism.
  *
@@ -103,6 +102,14 @@ export interface WeakMapMemoizeOptions<Result = any> {
    * ```
    * use case, where an update to another field in the original data causes a recalculation
    * due to changed references, but the output is still effectively the same.
+   *
+   * A new result is compared against the result cached for the same
+   * arguments under the previous first argument, so a selector called with
+   * many keys (such as `(state, id)`) compares each key against its own
+   * earlier result. To make that possible, the results cached under the last
+   * two distinct first arguments are kept alive until the first argument
+   * changes again, even if those arguments are no longer referenced elsewhere.
+   * There is no such retention when this option is not passed.
    *
    * @since 5.0.0
    */
@@ -138,20 +145,6 @@ export interface WeakMapMemoizeOptions<Result = any> {
    * @since 5.3.0
    */
   maxSize?: number
-}
-
-/**
- * Derefences the argument if it is a Ref. Else if it is a value already, return it.
- *
- * @param r - the object to maybe deref
- * @returns The derefenced value if the argument is a Ref, else the argument value itself.
- */
-function maybeDeref(r: any) {
-  if (r instanceof Ref) {
-    return r.deref()
-  }
-
-  return r
 }
 
 /**
@@ -248,7 +241,11 @@ export function weakMapMemoize<Func extends AnyFunction>(
   let prevNode: CacheNode<any> | null = null
   let insertionCount = 0
 
-  let lastResult: WeakRef<object> | undefined
+  // `resultEqualityCheck` compares against the same key under the previous
+  // first argument. These hold the cache nodes for the last two distinct first
+  // arguments. They are only assigned when that option is set.
+  let currentFirstNode: CacheNode<any> | undefined
+  let previousFirstNode: CacheNode<any> | undefined
 
   let resultsCount = 0
 
@@ -381,23 +378,31 @@ export function weakMapMemoize<Func extends AnyFunction>(
     resultsCount++
 
     if (resultEqualityCheck) {
-      // Deref lastResult if it is a Ref
-      const lastResultValue = maybeDeref(lastResult)
-
+      // Compare against the result for the same arguments under the previous
+      // first argument. The first argument is the one expected to change
+      // between calls that should share a result: the state, or an input
+      // selector result derived from it. Comparing against the previous call
+      // instead would, on a selector shared across keys, usually compare
+      // against another key's result.
+      const firstNode = getChild(fnNode, arguments[0])
+      if (firstNode !== currentFirstNode) {
+        previousFirstNode = currentFirstNode
+        currentFirstNode = firstNode
+      }
+      let lastNode = previousFirstNode
+      for (let i = 1; i < length && lastNode !== undefined; i++) {
+        lastNode = getChild(lastNode, arguments[i])
+      }
       if (
-        lastResultValue != null &&
-        resultEqualityCheck(lastResultValue as ReturnType<Func>, result)
+        lastNode !== undefined &&
+        lastNode.s === TERMINATED &&
+        lastNode.v != null &&
+        resultEqualityCheck(lastNode.v as ReturnType<Func>, result)
       ) {
-        result = lastResultValue
+        result = lastNode.v
 
         resultsCount !== 0 && resultsCount--
       }
-
-      const needsWeakRef =
-        (typeof result === 'object' && result !== null) ||
-        typeof result === 'function'
-
-      lastResult = needsWeakRef ? /* @__PURE__ */ new Ref(result) : result
     }
 
     terminatedNode.s = TERMINATED
@@ -412,6 +417,7 @@ export function weakMapMemoize<Func extends AnyFunction>(
     fnNode = createCacheNode()
     prevNode = null
     insertionCount = 0
+    currentFirstNode = previousFirstNode = undefined
     memoized.resetResultsCount()
     if (process.env.NODE_ENV !== 'production') {
       hasWarnedAboutCacheSize = false
