@@ -1,7 +1,8 @@
 import { setGlobalDevModeChecks, weakMapMemoize } from 'reselect'
 
-// `maxSize` bounds cache growth for primitive arguments with a generational
-// scheme: after `maxSize` results are cached, the whole cache is demoted to a
+// `maxSize` bounds cache growth with a generational scheme. Every argument
+// tuple that misses the current cache counts once, whatever its argument
+// types. After `maxSize` tuples are cached, the whole cache is demoted to a
 // "previous generation" and a fresh cache becomes current. Misses probe the
 // previous generation and promote hits forward; the generation before that is
 // dropped wholesale. See the `WeakMapMemoizeOptions.maxSize` JSDoc.
@@ -57,9 +58,8 @@ describe('weakMapMemoize maxSize option', () => {
     expect(fn(1)).toBe(first)
     expect(spy).toHaveBeenCalledTimes(5)
 
-    // Note: promotion does NOT increment insertionCount (the node was created
-    // by the walk before the previous-generation probe ran... it was created
-    // and inserted, so insertionCount DID increment). current = {5, 1}.
+    // A promoted tuple missed the current cache, so it counts toward the
+    // next flip like any other. current = {5, 1}.
     fn(6)
     fn(7) // current = {5,1,6,7} -> next call flips
     fn(8) // flip: prev = {5,1,6,7}, current = {8}
@@ -97,6 +97,32 @@ describe('weakMapMemoize maxSize option', () => {
     expect(spy).toHaveBeenCalledTimes(4)
     // Hit through the previous generation's WeakMap branch.
     expect(fn(a, 10)).toBe(20)
+    expect(spy).toHaveBeenCalledTimes(4)
+  })
+
+  test('tuples made only of objects count toward maxSize', () => {
+    const spy = vi.fn((obj: object) => ({ obj }))
+    const fn = weakMapMemoize(spy, { maxSize: 2 })
+    const [a, b, c, d, e] = Array.from({ length: 5 }, () => ({}))
+    const first = fn(a)
+    fn(b) // gen A full
+    fn(c) // flip 1: prev = {a,b}, current = {c}
+    fn(d) // current = {c,d}
+    fn(e) // flip 2: prev = {c,d}, current = {e}; {a,b} dropped
+    expect(spy).toHaveBeenCalledTimes(5)
+    expect(fn(a)).not.toBe(first)
+    expect(spy).toHaveBeenCalledTimes(6)
+  })
+
+  test('a tuple counts once however many primitives it has', () => {
+    const spy = vi.fn((x: number, y: number) => ({ x, y }))
+    const fn = weakMapMemoize(spy, { maxSize: 4 })
+    const first = fn(1, 1)
+    fn(2, 2)
+    fn(3, 3)
+    fn(4, 4) // 4 tuples -> flip: prev = {1..4}
+    expect(spy).toHaveBeenCalledTimes(4)
+    expect(fn(1, 1)).toBe(first)
     expect(spy).toHaveBeenCalledTimes(4)
   })
 
