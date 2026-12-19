@@ -1,6 +1,6 @@
 import microMemoize from 'micro-memoize'
-import { createSelector, lruMemoize } from 'reselect'
-import { describe, test } from 'vitest'
+import { createSelector, createStructuredSelector, lruMemoize } from 'reselect'
+import { describe, expectTypeOf, test } from 'vitest'
 
 interface RootState {
   todos: {
@@ -316,5 +316,156 @@ describe('deep nesting', () => {
         }
       }
     )
+  })
+})
+
+describe('many input selectors', () => {
+  type State = { value: number }
+
+  test('createStructuredSelector with 60 keys', () => {
+    const selector = createStructuredSelector({
+      key1: (state: State) => state.value,
+      key2: (state: State) => state.value,
+      key3: (state: State) => state.value,
+      key4: (state: State) => state.value,
+      key5: (state: State) => state.value,
+      key6: (state: State) => state.value,
+      key7: (state: State) => state.value,
+      key8: (state: State) => state.value,
+      key9: (state: State) => state.value,
+      key10: (state: State) => state.value,
+      key11: (state: State) => state.value,
+      key12: (state: State) => state.value,
+      key13: (state: State) => state.value,
+      key14: (state: State) => state.value,
+      key15: (state: State) => state.value,
+      key16: (state: State) => state.value,
+      key17: (state: State) => state.value,
+      key18: (state: State) => state.value,
+      key19: (state: State) => state.value,
+      key20: (state: State) => state.value,
+      key21: (state: State) => state.value,
+      key22: (state: State) => state.value,
+      key23: (state: State) => state.value,
+      key24: (state: State) => state.value,
+      key25: (state: State) => state.value,
+      key26: (state: State) => state.value,
+      key27: (state: State) => state.value,
+      key28: (state: State) => state.value,
+      key29: (state: State) => state.value,
+      key30: (state: State) => state.value,
+      key31: (state: State) => state.value,
+      key32: (state: State) => state.value,
+      key33: (state: State) => state.value,
+      key34: (state: State) => state.value,
+      key35: (state: State) => state.value,
+      key36: (state: State) => state.value,
+      key37: (state: State) => state.value,
+      key38: (state: State) => state.value,
+      key39: (state: State) => state.value,
+      key40: (state: State) => state.value,
+      key41: (state: State) => state.value,
+      key42: (state: State) => state.value,
+      key43: (state: State) => state.value,
+      key44: (state: State) => state.value,
+      key45: (state: State) => state.value,
+      key46: (state: State) => state.value,
+      key47: (state: State) => state.value,
+      key48: (state: State) => state.value,
+      key49: (state: State) => state.value,
+      key50: (state: State) => state.value,
+      key51: (state: State) => state.value,
+      key52: (state: State) => state.value,
+      key53: (state: State) => state.value,
+      key54: (state: State) => state.value,
+      key55: (state: State) => state.value,
+      key56: (state: State) => state.value,
+      key57: (state: State) => state.value,
+      key58: (state: State) => state.value,
+      key59: (state: State) => state.value,
+      key60: (state: State) => state.value
+    })
+
+    expectTypeOf(selector.dependencies)
+      .toHaveProperty('length')
+      .toEqualTypeOf<60>()
+    expectTypeOf(selector.memoizedResultFunc)
+      .parameters.toHaveProperty('length')
+      .toEqualTypeOf<60>()
+    expectTypeOf(selector).returns.toHaveProperty('key60').toBeNumber()
+  })
+
+  test('createSelector with 60 input selectors', () => {
+    const selector = createSelector(
+      [
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State) => state.value,
+        (state: State, id: number) => id
+      ],
+      (...values) => values.length
+    )
+
+    expectTypeOf(selector.dependencies)
+      .toHaveProperty('length')
+      .toEqualTypeOf<60>()
+    expectTypeOf(selector).parameters.toEqualTypeOf<[State, number]>()
+    expectTypeOf(selector).returns.toBeNumber()
   })
 })
