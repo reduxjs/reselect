@@ -161,8 +161,6 @@ export const MEMOIZERS: MemoizerEntry[] = [
       missLast: arity => work({ visits: arity, nodes: 1 })
     },
     knownGaps: {
-      perKeyResultEquality:
-        'one last result per cache, not per key, so the check compares against the previous call for another key',
       maxSizeBound:
         'generations flip after maxSize tuples, so up to 2 * maxSize results are kept',
       maxSizeObjectOnly:

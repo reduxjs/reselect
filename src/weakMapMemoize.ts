@@ -76,6 +76,60 @@ interface TerminatedCacheNode<T> {
 
 type CacheNode<T> = TerminatedCacheNode<T> | UnterminatedCacheNode<T>
 
+/**
+ * A node in the tree that holds the last result for each key, where the key
+ * is every argument after the first. Used only with `resultEqualityCheck`.
+ */
+interface LastResultNode {
+  /**
+   * The last result for this key, in a `WeakRef` when it is an object.
+   */
+  r: unknown
+  o: null | WeakMap<Function | object, LastResultNode>
+  p: null | Map<unknown, LastResultNode>
+}
+
+function createLastResultNode(): LastResultNode {
+  return { r: undefined, o: null, p: null }
+}
+
+/**
+ * Finds or creates the child of a last-result node for one argument.
+ * `memoized` walks the arguments after the first with it. The first argument
+ * is skipped because it is the one expected to change between calls that
+ * should share a result: the state, or an input selector result derived
+ * from it. The walk stays inline in `memoized`, because passing `arguments`
+ * to another function makes V8 allocate the arguments object on every call.
+ */
+function getLastResultChild(
+  node: LastResultNode,
+  arg: unknown
+): LastResultNode {
+  let next: LastResultNode | undefined
+  if (typeof arg === 'function' || (typeof arg === 'object' && arg !== null)) {
+    let objectCache = node.o
+    if (objectCache === null) {
+      node.o = objectCache = new WeakMap()
+    }
+    next = objectCache.get(arg)
+    if (next === undefined) {
+      next = createLastResultNode()
+      objectCache.set(arg, next)
+    }
+  } else {
+    let primitiveCache = node.p
+    if (primitiveCache === null) {
+      node.p = primitiveCache = new Map()
+    }
+    next = primitiveCache.get(arg)
+    if (next === undefined) {
+      next = createLastResultNode()
+      primitiveCache.set(arg, next)
+    }
+  }
+  return next
+}
+
 function createCacheNode<T>(): CacheNode<T> {
   return {
     s: UNTERMINATED,
@@ -248,7 +302,7 @@ export function weakMapMemoize<Func extends AnyFunction>(
   let prevNode: CacheNode<any> | null = null
   let insertionCount = 0
 
-  let lastResult: WeakRef<object> | undefined
+  let lastResults = createLastResultNode()
 
   let resultsCount = 0
 
@@ -262,6 +316,11 @@ export function weakMapMemoize<Func extends AnyFunction>(
       prevNode = fnNode
       fnNode = createCacheNode()
       insertionCount = 0
+      // Keys after the first argument hold their last result until the next
+      // flip, so they are bounded with the cache. Losing them only means the
+      // next equal result for that key is not deduplicated.
+      lastResults.o = null
+      lastResults.p = null
     }
   }
 
@@ -381,8 +440,14 @@ export function weakMapMemoize<Func extends AnyFunction>(
     resultsCount++
 
     if (resultEqualityCheck) {
-      // Deref lastResult if it is a Ref
-      const lastResultValue = maybeDeref(lastResult)
+      // Compare against the last result for the same arguments after the
+      // first, not against the previous call, which on a selector shared
+      // across keys is usually for another key.
+      let lastResultNode = lastResults
+      for (let i = 1; i < length; i++) {
+        lastResultNode = getLastResultChild(lastResultNode, arguments[i])
+      }
+      const lastResultValue = maybeDeref(lastResultNode.r)
 
       if (
         lastResultValue != null &&
@@ -397,7 +462,7 @@ export function weakMapMemoize<Func extends AnyFunction>(
         (typeof result === 'object' && result !== null) ||
         typeof result === 'function'
 
-      lastResult = needsWeakRef ? /* @__PURE__ */ new Ref(result) : result
+      lastResultNode.r = needsWeakRef ? /* @__PURE__ */ new Ref(result) : result
     }
 
     terminatedNode.s = TERMINATED
@@ -412,6 +477,7 @@ export function weakMapMemoize<Func extends AnyFunction>(
     fnNode = createCacheNode()
     prevNode = null
     insertionCount = 0
+    lastResults = createLastResultNode()
     memoized.resetResultsCount()
     if (process.env.NODE_ENV !== 'production') {
       hasWarnedAboutCacheSize = false

@@ -263,6 +263,34 @@ describe('weakMapMemoize integration with resultEqualityCheck', () => {
     }
   )
 
+  test('clearCache drops the last results the check compares against', () => {
+    const fn = weakMapMemoize((input: { value: number }) => [input.value], {
+      resultEqualityCheck
+    })
+    const first = fn({ value: 1 })
+    fn.clearCache()
+    expect(fn({ value: 1 })).not.toBe(first)
+  })
+
+  test('a maxSize flip keeps the last result for single-argument calls', () => {
+    const fn = weakMapMemoize((input: { value: number }) => [input.value], {
+      maxSize: 1,
+      resultEqualityCheck
+    })
+    const first = fn({ value: 1 }) // flips after this call
+    expect(fn({ value: 1 })).toBe(first)
+  })
+
+  test('a maxSize flip drops the last results kept for later arguments', () => {
+    const fn = weakMapMemoize(
+      (input: { value: number }, key: string) => [input.value, key],
+      { maxSize: 2, resultEqualityCheck }
+    )
+    const first = fn({ value: 1 }, 'a')
+    fn({ value: 1 }, 'b') // flips after this call
+    expect(fn({ value: 1 }, 'a')).not.toBe(first)
+  })
+
   localTest(
     'resultEqualityCheck is not called on the first output selector call',
     ({ store }) => {
