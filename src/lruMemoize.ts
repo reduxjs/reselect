@@ -42,15 +42,13 @@ interface Cache {
   clear(): void
 }
 
-function createSingletonCache(equals: EqualityFn): Cache {
+function createSingletonCache(): Omit<Cache, 'get'> & {
+  current(): Entry | undefined
+} {
   let entry: Entry | undefined
   return {
-    get(key: unknown) {
-      if (entry && equals(entry.key, key)) {
-        return entry.value
-      }
-
-      return NOT_FOUND
+    current() {
+      return entry
     },
 
     put(key: unknown, value: unknown) {
@@ -241,13 +239,41 @@ export function lruMemoize<Func extends AnyFunction>(
 
   let resultsCount = 0
 
-  const cache =
-    maxSize <= 1
-      ? createSingletonCache(comparator)
-      : createLruCache(maxSize, comparator)
+  const lru = maxSize > 1 ? createLruCache(maxSize, comparator) : undefined
+  const singleton = lru === undefined ? createSingletonCache() : undefined
+  const cache = lru ?? singleton!
 
+  /* `memoized` reads `arguments` only by index, by length, and through
+   * `func.apply`. Passing `arguments` itself to another function that V8 does
+   * not inline (as `cache.get(arguments)` did) makes V8 allocate the
+   * `arguments` object on every call, cache hits included, once several
+   * selectors share this code. So the singleton key is compared here, and keys
+   * are stored as copied arrays. */
   function memoized() {
-    let value = cache.get(arguments) as ReturnType<Func>
+    const { length } = arguments
+
+    if (singleton !== undefined) {
+      const entry = singleton.current()
+
+      if (entry !== undefined) {
+        const key = entry.key as unknown[]
+
+        if (key.length === length) {
+          let i = 0
+          while (i < length && equalityCheck(key[i], arguments[i])) i++
+          if (i === length) return entry.value as ReturnType<Func>
+        }
+      }
+    }
+
+    // oxlint-disable-next-line unicorn/no-new-array -- presized, so a miss allocates one exact-length array
+    const args: unknown[] = new Array(length)
+    for (let i = 0; i < length; i++) args[i] = arguments[i]
+
+    let value = (
+      lru === undefined ? NOT_FOUND : lru.get(args)
+    ) as ReturnType<Func>
+
     if (value === NOT_FOUND) {
       // apply arguments instead of spreading for performance.
       // @ts-ignore
@@ -266,7 +292,7 @@ export function lruMemoize<Func extends AnyFunction>(
         }
       }
 
-      cache.put(arguments, value)
+      cache.put(args, value)
     }
     return value
   }
