@@ -18,10 +18,11 @@ interface Alert {
   read: boolean
 }
 
-// Keep the keys in alphabetical order, and use them in the same order below.
-// The `dependencies` and `memoizedResultFunc` parameter order follows key
-// order: TS 7 sorts the keys alphabetically, while TS 5/6 use the order in
-// which each key name first appears in the program.
+// The order of the `dependencies` and `memoizedResultFunc` parameters
+// follows the order of the keys in `keyof`. TS 7 sorts those keys
+// alphabetically. TS 5/6 order them by internal type IDs, which change with
+// the order files are checked in, so the tests check the parameter types and
+// count, not their order.
 interface RootState {
   alerts: Alert[]
   todos: Todo[]
@@ -99,10 +100,10 @@ describe('createStructuredSelector', () => {
 
     expectTypeOf(
       structuredSelector.memoizedResultFunc
-    ).parameters.toEqualTypeOf<[Alert[], Todo[]]>([
-      rootState.alerts,
-      rootState.todos
-    ])
+    ).parameters.items.toEqualTypeOf<Alert[] | Todo[]>()
+    expectTypeOf(structuredSelector.memoizedResultFunc)
+      .parameters.toHaveProperty('length')
+      .toEqualTypeOf<2>()
 
     expectTypeOf(structuredSelector.memoizedResultFunc).returns.toEqualTypeOf<
       ReturnType<typeof structuredSelector.lastResult>
@@ -173,10 +174,10 @@ describe('createStructuredSelector', () => {
 
     expectTypeOf(
       structuredSelector.memoizedResultFunc
-    ).parameters.toEqualTypeOf<[Alert[], Todo[]]>([
-      rootState.alerts,
-      rootState.todos
-    ])
+    ).parameters.items.toEqualTypeOf<Alert[] | Todo[]>()
+    expectTypeOf(structuredSelector.memoizedResultFunc)
+      .parameters.toHaveProperty('length')
+      .toEqualTypeOf<2>()
 
     expectTypeOf(structuredSelector.memoizedResultFunc).returns.toEqualTypeOf<
       ReturnType<typeof structuredSelector.lastResult>
@@ -251,15 +252,17 @@ describe('createStructuredSelector', () => {
 
     expectTypeOf(
       structuredSelector.memoizedResultFunc
-    ).parameters.toEqualTypeOf<[Alert[], Todo[], Todo]>([
-      rootState.alerts,
-      rootState.todos,
-      rootState.todos[0]
-    ])
+    ).parameters.items.toEqualTypeOf<Alert[] | Todo[] | Todo>()
+    expectTypeOf(structuredSelector.memoizedResultFunc)
+      .parameters.toHaveProperty('length')
+      .toEqualTypeOf<3>()
 
-    expectTypeOf(structuredSelector.resultFunc).parameters.toEqualTypeOf<
-      [Alert[], Todo[], Todo]
-    >([rootState.alerts, rootState.todos, rootState.todos[0]])
+    expectTypeOf(structuredSelector.resultFunc).parameters.items.toEqualTypeOf<
+      Alert[] | Todo[] | Todo
+    >()
+    expectTypeOf(structuredSelector.resultFunc)
+      .parameters.toHaveProperty('length')
+      .toEqualTypeOf<3>()
 
     expectTypeOf(structuredSelector.memoizedResultFunc).returns.toEqualTypeOf<
       ReturnType<typeof structuredSelector.lastResult>
