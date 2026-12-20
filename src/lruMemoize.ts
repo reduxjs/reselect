@@ -5,126 +5,12 @@ import type {
   Simplify
 } from './types'
 
-import type { NOT_FOUND_TYPE } from './utils'
-import { NOT_FOUND } from './utils'
-
 // Cache implementation based on Erik Rasmussen's `lru-memoize`:
 // https://github.com/erikras/lru-memoize
 
 interface Entry {
-  key: unknown
+  key: unknown[]
   value: unknown
-}
-
-interface Cache {
-  get(key: unknown): unknown | NOT_FOUND_TYPE
-  put(key: unknown, value: unknown): void
-  /**
-   * Returns the first cached entry whose value `resultEqualityCheck` accepts, or
-   * `undefined`.
-   *
-   * Searching inside the cache rather than handing out an array of entries is
-   * what lets the caller drop its `entries.find(entry => ...)` callback, and
-   * that callback was expensive in a way that does not look like it from the
-   * source. It captured `value`, a local of `memoized`, so V8 had to allocate
-   * that local in a heap context rather than a register — on every call,
-   * including the cache hits that never reach this code at all. Removing it
-   * measured 1.12x on the hit path. Keep this signature callback-free.
-   *
-   * Searching in place also avoids the one-element array the singleton cache
-   * used to build per miss, which is worth a further ~10% on the miss path when
-   * `resultEqualityCheck` is set.
-   */
-  findMatchingEntry(
-    value: unknown,
-    resultEqualityCheck: EqualityFn
-  ): Entry | undefined
-  clear(): void
-}
-
-function createSingletonCache(): Omit<Cache, 'get'> & {
-  current(): Entry | undefined
-} {
-  let entry: Entry | undefined
-  return {
-    current() {
-      return entry
-    },
-
-    put(key: unknown, value: unknown) {
-      entry = { key, value }
-    },
-
-    findMatchingEntry(value: unknown, resultEqualityCheck: EqualityFn) {
-      const current = entry
-
-      return current !== undefined && resultEqualityCheck(current.value, value)
-        ? current
-        : undefined
-    },
-
-    clear() {
-      entry = undefined
-    }
-  }
-}
-
-function createLruCache(maxSize: number, equals: EqualityFn): Cache {
-  let entries: Entry[] = []
-
-  function get(key: unknown) {
-    const cacheIndex = entries.findIndex(entry => equals(entry.key, key))
-
-    // We found a cached entry
-    if (cacheIndex > -1) {
-      const entry = entries[cacheIndex]
-
-      // Cached entry not at top of cache, move it to the top
-      if (cacheIndex > 0) {
-        entries.splice(cacheIndex, 1)
-        entries.unshift(entry)
-      }
-
-      return entry.value
-    }
-
-    // No entry found in cache, return sentinel
-    return NOT_FOUND
-  }
-
-  // Only ever called after `get` has returned `NOT_FOUND` for the same key,
-  // so there is no need to search the entries again here.
-  function put(key: unknown, value: unknown) {
-    // TODO Is unshift slow?
-    entries.unshift({ key, value })
-    if (entries.length > maxSize) {
-      entries.pop()
-    }
-  }
-
-  function findMatchingEntry(value: unknown, resultEqualityCheck: EqualityFn) {
-    // Read the array once up front, the way `Array.prototype.find` would, so a
-    // `resultEqualityCheck` that clears the cache mid-search behaves as before
-    // instead of walking off the end of a replaced array.
-    const currentEntries = entries
-    const { length } = currentEntries
-
-    for (let i = 0; i < length; i++) {
-      const entry = currentEntries[i]
-
-      if (resultEqualityCheck(entry.value, value)) {
-        return entry
-      }
-    }
-
-    return undefined
-  }
-
-  function clear() {
-    entries = []
-  }
-
-  return { get, put, findMatchingEntry, clear }
 }
 
 /**
@@ -235,33 +121,42 @@ export function lruMemoize<Func extends AnyFunction>(
     resultEqualityCheck
   } = providedOptions
 
-  const comparator = createCacheKeyComparator(equalityCheck)
-
   let resultsCount = 0
 
-  const lru = maxSize > 1 ? createLruCache(maxSize, comparator) : undefined
-  const singleton = lru === undefined ? createSingletonCache() : undefined
-  const cache = lru ?? singleton!
+  // Most recently used first. Holds at most `maxSize` entries, and at least one.
+  let entries: Entry[] = []
 
   /* `memoized` reads `arguments` only by index, by length, and through
    * `func.apply`. Passing `arguments` itself to another function that V8 does
-   * not inline (as `cache.get(arguments)` did) makes V8 allocate the
-   * `arguments` object on every call, cache hits included, once several
-   * selectors share this code. So the singleton key is compared here, and keys
-   * are stored as copied arrays. */
+   * not inline makes V8 allocate the `arguments` object on every call, cache
+   * hits included, once several selectors share this code. So keys are compared
+   * here, entries move to the front by shifting in place, and `arguments` is
+   * copied only on a miss. A hit allocates nothing. */
   function memoized() {
     const { length } = arguments
+    const current = entries
+    const size = current.length
+    const newest = current[0]
 
-    if (singleton !== undefined) {
-      const entry = singleton.current()
+    if (newest !== undefined && newest.key.length === length) {
+      const { key } = newest
+      let i = 0
+      while (i < length && equalityCheck(key[i], arguments[i])) i++
+      if (i === length) return newest.value as ReturnType<Func>
+    }
 
-      if (entry !== undefined) {
-        const key = entry.key as unknown[]
+    for (let j = 1; j < size; j++) {
+      const entry = current[j]
+      const { key } = entry
 
-        if (key.length === length) {
-          let i = 0
-          while (i < length && equalityCheck(key[i], arguments[i])) i++
-          if (i === length) return entry.value as ReturnType<Func>
+      if (key.length === length) {
+        let i = 0
+        while (i < length && equalityCheck(key[i], arguments[i])) i++
+
+        if (i === length) {
+          for (; j > 0; j--) current[j] = current[j - 1]
+          current[0] = entry
+          return entry.value as ReturnType<Func>
         }
       }
     }
@@ -270,35 +165,37 @@ export function lruMemoize<Func extends AnyFunction>(
     const args: unknown[] = new Array(length)
     for (let i = 0; i < length; i++) args[i] = arguments[i]
 
-    let value = (
-      lru === undefined ? NOT_FOUND : lru.get(args)
-    ) as ReturnType<Func>
+    // apply arguments instead of spreading for performance.
+    // @ts-ignore
+    let value = func.apply(null, arguments) as ReturnType<Func>
+    resultsCount++
 
-    if (value === NOT_FOUND) {
-      // apply arguments instead of spreading for performance.
-      // @ts-ignore
-      value = func.apply(null, arguments) as ReturnType<Func>
-      resultsCount++
+    if (resultEqualityCheck) {
+      // `func` may have cleared the cache or called `memoized` again.
+      const latest = entries
+      const latestSize = latest.length
 
-      if (resultEqualityCheck) {
-        const matchingEntry = cache.findMatchingEntry(
-          value,
-          resultEqualityCheck as EqualityFn
-        )
-
-        if (matchingEntry) {
-          value = matchingEntry.value as ReturnType<Func>
+      for (let j = 0; j < latestSize; j++) {
+        if (resultEqualityCheck(latest[j].value as ReturnType<Func>, value)) {
+          value = latest[j].value as ReturnType<Func>
           resultsCount !== 0 && resultsCount--
+          break
         }
       }
-
-      cache.put(args, value)
     }
+
+    const target = entries
+    let i = target.length
+    // A `maxSize` below 1 or NaN keeps one entry; a fractional one rounds down.
+    if (i && !(i + 1 <= maxSize)) i--
+    for (; i > 0; i--) target[i] = target[i - 1]
+    target[0] = { key: args, value }
+
     return value
   }
 
   memoized.clearCache = () => {
-    cache.clear()
+    entries = []
     memoized.resetResultsCount()
   }
 

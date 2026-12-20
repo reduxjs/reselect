@@ -292,6 +292,44 @@ const microLruMissEvict = {
 }
 
 /**
+ * A shared `(state, id)` selector across a ladder of `maxSize` values, called
+ * with ids in rotation. With `ids === maxSize` every call after the first round
+ * hits the least recently used entry, which is the worst case for a scan. With
+ * `ids === 2 * maxSize` every call misses and evicts.
+ */
+const LRU_LADDER = [1, 3, 10, 30, 100, 300, 1000]
+
+const lruLadderCase = (maxSize, ids, label) => ({
+  name: `micro: lruMemoize ${label} (maxSize ${maxSize})`,
+  kind: 'micro',
+  expected: (ticks, config) =>
+    ids > maxSize
+      ? config.callsPerTick + ticks * config.callsPerTick
+      : Math.min(ids, config.callsPerTick),
+  create: ({ lruMemoize }, count) => {
+    const state = { value: 1 }
+    const memoized = lruMemoize(
+      (input, id) => {
+        count()
+        return input.value + id
+      },
+      { maxSize }
+    )
+    let id = 0
+
+    return () => {
+      id = id === ids - 1 ? 0 : id + 1
+      return memoized(state, id)
+    }
+  }
+})
+
+const lruLadder = LRU_LADDER.flatMap(maxSize => [
+  lruLadderCase(maxSize, maxSize, 'ladder hit'),
+  lruLadderCase(maxSize, 2 * maxSize, 'ladder miss')
+])
+
+/**
  * Hit path, three arguments. `lruMemoize` compares the argument lists element by
  * element, so per-argument work in the comparator shows up here at three times
  * the size it does in the one-argument case. A change that moves this case but
@@ -568,6 +606,7 @@ const shapes = [
   microLruResultEqualitySingleton,
   microLruResultEqualityLru,
   microLruResultEqualityRealistic,
+  ...lruLadder,
   ...createSelectorHotPath
 ]
 
