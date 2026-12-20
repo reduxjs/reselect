@@ -442,11 +442,12 @@ export const createStructuredSelector: StructuredSelectorCreator =
       )
       const structuredSelector = selectorCreator(
         dependencies,
-        (...inputSelectorResults: any[]) => {
-          return inputSelectorResults.reduce((composition, value, index) => {
-            composition[inputSelectorKeys[index]] = value
-            return composition
-          }, {})
+        (...inputSelectorResults: unknown[]) => {
+          const composition: Record<string, unknown> = {}
+          for (let i = 0; i < inputSelectorResults.length; i++) {
+            composition[inputSelectorKeys[i]] = inputSelectorResults[i]
+          }
+          return composition
         }
       )
       return structuredSelector
