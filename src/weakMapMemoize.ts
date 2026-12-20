@@ -106,10 +106,13 @@ export interface WeakMapMemoizeOptions<Result = any> {
    * A new result is compared against the result cached for the same
    * arguments under the previous first argument, so a selector called with
    * many keys (such as `(state, id)`) compares each key against its own
-   * earlier result. To make that possible, the results cached under the last
-   * two distinct first arguments are kept alive until the first argument
-   * changes again, even if those arguments are no longer referenced elsewhere.
-   * There is no such retention when this option is not passed.
+   * earlier result. If that result is missing or not equal, the new result is
+   * compared against the result of the previous call that computed one, which
+   * covers a stable first argument with a later argument changing. To make
+   * that possible, the results cached under the last two distinct first
+   * arguments and the previous computed result are kept alive, even if their
+   * arguments are no longer referenced elsewhere. There is no such retention
+   * when this option is not passed.
    *
    * @since 5.0.0
    */
@@ -242,10 +245,12 @@ export function weakMapMemoize<Func extends AnyFunction>(
   let insertionCount = 0
 
   // `resultEqualityCheck` compares against the same key under the previous
-  // first argument. These hold the cache nodes for the last two distinct first
-  // arguments. They are only assigned when that option is set.
+  // first argument, then against the result of the previous miss. These hold
+  // the cache nodes for the last two distinct first arguments and the
+  // previous computed result. They are only assigned when that option is set.
   let currentFirstNode: CacheNode<any> | undefined
   let previousFirstNode: CacheNode<any> | undefined
+  let lastResult: ReturnType<Func> | undefined
 
   let resultsCount = 0
 
@@ -381,12 +386,14 @@ export function weakMapMemoize<Func extends AnyFunction>(
     resultsCount++
 
     if (resultEqualityCheck) {
-      // Compare against the result for the same arguments under the previous
-      // first argument. The first argument is the one expected to change
-      // between calls that should share a result: the state, or an input
-      // selector result derived from it. Comparing against the previous call
-      // instead would, on a selector shared across keys, usually compare
-      // against another key's result.
+      // Compare first against the result for the same arguments under the
+      // previous first argument. The first argument is usually the one that
+      // changes between calls that should share a result: the state, or an
+      // input selector result derived from it. Comparing only against the
+      // previous call would, on a selector shared across keys, usually compare
+      // against another key's result. When that finds no equal result, compare
+      // against the previous miss, which covers a stable first argument with a
+      // later argument changing.
       const firstNode = getChild(fnNode, arguments[0])
       if (firstNode !== currentFirstNode) {
         previousFirstNode = currentFirstNode
@@ -396,16 +403,20 @@ export function weakMapMemoize<Func extends AnyFunction>(
       for (let i = 1; i < length && lastNode !== undefined; i++) {
         lastNode = getChild(lastNode, arguments[i])
       }
-      if (
-        lastNode !== undefined &&
-        lastNode.s === TERMINATED &&
-        lastNode.v != null &&
-        resultEqualityCheck(lastNode.v as ReturnType<Func>, result)
+      // An unterminated node's value is `undefined`, so `!= null` skips it.
+      const sameKeyResult = lastNode && lastNode.v
+      const computed = result
+      if (sameKeyResult != null && resultEqualityCheck(sameKeyResult, result)) {
+        result = sameKeyResult
+      } else if (
+        lastResult != null &&
+        lastResult !== sameKeyResult &&
+        resultEqualityCheck(lastResult, result)
       ) {
-        result = lastNode.v
-
-        resultsCount !== 0 && resultsCount--
+        result = lastResult
       }
+      if (result !== computed) resultsCount--
+      lastResult = result
     }
 
     terminatedNode.s = TERMINATED
@@ -420,7 +431,7 @@ export function weakMapMemoize<Func extends AnyFunction>(
     fnNode = createCacheNode()
     prevNode = null
     insertionCount = 0
-    currentFirstNode = previousFirstNode = undefined
+    currentFirstNode = previousFirstNode = lastResult = undefined
     memoized.resetResultsCount()
     if (process.env.NODE_ENV !== 'production') {
       hasWarnedAboutCacheSize = false

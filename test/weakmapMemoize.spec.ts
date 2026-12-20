@@ -362,6 +362,37 @@ describe('weakMapMemoize integration with resultEqualityCheck', () => {
     }
   )
 
+  test('compares against the previous result when the first argument stays the same', () => {
+    const selectAtLeast = createSelector(
+      [
+        (state: { config: { min: number }; items: number[] }) => state.config,
+        (state: { config: { min: number }; items: number[] }) => state.items
+      ],
+      (config, items) => items.filter(item => item >= config.min),
+      { memoizeOptions: { resultEqualityCheck } }
+    )
+    const config = { min: 1 }
+
+    const firstResult = selectAtLeast({ config, items: [0, 1, 2] })
+
+    expect(selectAtLeast({ config, items: [0, 1, 2, 0] })).toBe(firstResult)
+    expect(selectAtLeast.memoizedResultFunc.resultsCount()).toBe(1)
+  })
+
+  test('prefers the same key under the previous first argument over the previous result', () => {
+    const selectPair = weakMapMemoize(
+      (db: Record<string, number[]>, id: string) => db[id],
+      { resultEqualityCheck }
+    )
+    const db1 = { a: [1], b: [2] }
+    const resultA = selectPair(db1, 'a')
+    selectPair(db1, 'b')
+    resultEqualityCheck.mockClear()
+
+    expect(selectPair({ a: [1], b: [2] }, 'a')).toBe(resultA)
+    expect(resultEqualityCheck).toHaveBeenCalledOnce()
+  })
+
   // https://github.com/reduxjs/reselect/issues/750
   // Once the previous result has been garbage-collected, its `WeakRef`
   // derefs to `undefined`. `resultEqualityCheck` must never receive the
