@@ -99,6 +99,30 @@ describe('Basic selector behavior', () => {
     expect(selector.recomputations()).toBe(1)
   })
 
+  test('falls back to creator options when options are undefined', () => {
+    let equalityChecks = 0
+    const createLruSelector = createSelectorCreator({
+      memoize: lruMemoize,
+      memoizeOptions: {
+        equalityCheck: (a: unknown, b: unknown) => {
+          equalityChecks++
+          return a === b
+        }
+      }
+    })
+
+    const selector = createLruSelector(
+      [(state: StateA) => state.a],
+      a => a * 2,
+      undefined
+    )
+
+    expect(selector.memoize).toBe(lruMemoize)
+    expect(selector({ a: 2 })).toBe(4)
+    expect(selector({ a: 3 })).toBe(6)
+    expect(equalityChecks).toBeGreaterThan(0)
+  })
+
   test('rejects an undefined result function', () => {
     const selectA = (state: StateA) => state.a
     const message =

@@ -1,8 +1,14 @@
 import lodashMemoize from 'lodash/memoize'
 import memoizeOne from 'memoize-one'
 import microMemoize from 'micro-memoize'
-import { createSelectorCreator, lruMemoize, weakMapMemoize } from 'reselect'
-import { describe, test } from 'vitest'
+import {
+  createSelector,
+  createSelectorCreator,
+  lruMemoize,
+  weakMapMemoize
+} from 'reselect'
+import type { CreateSelectorOptions } from 'reselect'
+import { describe, expectTypeOf, test } from 'vitest'
 
 interface RootState {
   todos: { id: number; completed: boolean }[]
@@ -45,5 +51,17 @@ describe('createSelectorCreator', () => {
     const createSelectorMicro = createSelectorCreator(microMemoize)
     const createSelectorOne = createSelectorCreator(memoizeOne)
     const createSelectorLodash = createSelectorCreator(lodashMemoize)
+  })
+
+  test('array overload accepts forwarded optional options', () => {
+    const makeSelectTodoCount = (options?: CreateSelectorOptions) =>
+      createSelector(
+        [(state: RootState) => state.todos],
+        todos => todos.length,
+        options
+      )
+
+    expectTypeOf(makeSelectTodoCount()).returns.toEqualTypeOf<number>()
+    expectTypeOf(makeSelectTodoCount()(state)).toEqualTypeOf<number>()
   })
 })

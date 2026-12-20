@@ -341,15 +341,6 @@ export function createSelectorCreator<
       OverrideArgsMemoizeFunction
     > = {}
 
-    // Only the array overload has an unambiguous optional third argument.
-    if (
-      createSelectorArgs.length === 3 &&
-      createSelectorArgs[2] === undefined &&
-      Array.isArray(createSelectorArgs[0])
-    ) {
-      createSelectorArgs.pop()
-    }
-
     // Normally, the result func or "combiner" is the last arg
     let resultFunc = createSelectorArgs.pop() as
       | Combiner<InputSelectors, Result>
@@ -360,8 +351,17 @@ export function createSelectorCreator<
           OverrideArgsMemoizeFunction
         >
 
-    // If the result func is actually an _object_, assume it's our options object
-    if (typeof resultFunc === 'object') {
+    // The array overload types its options argument as optional, so an
+    // explicit `undefined` there means "no options". The inline overload has
+    // no optional trailing argument, so a trailing `undefined` stays an error.
+    if (
+      resultFunc === undefined &&
+      createSelectorArgs.length === 2 &&
+      Array.isArray(createSelectorArgs[0])
+    ) {
+      resultFunc = createSelectorArgs.pop() as Combiner<InputSelectors, Result>
+    } else if (typeof resultFunc === 'object') {
+      // If the result func is actually an _object_, assume it's our options object
       directlyPassedOptions = resultFunc
       // and pop the real result func off
       resultFunc = createSelectorArgs.pop() as Combiner<InputSelectors, Result>
