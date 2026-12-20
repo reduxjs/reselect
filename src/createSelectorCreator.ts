@@ -493,9 +493,12 @@ export function createSelectorCreator<
               arguments
             )
           }
-
-          if (firstRun) firstRun = false
         }
+
+        // Cleared outside the block above, which never runs in production: a
+        // `firstRun` left `true` there would keep the guard reading NODE_ENV on
+        // every recomputation.
+        firstRun = false
 
         return lastResult
       },
