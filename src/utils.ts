@@ -105,12 +105,13 @@ export function collectInputSelectorResults(
   dependencies: SelectorArray,
   inputSelectorArgs: unknown[] | IArguments
 ) {
-  const inputSelectorResults = []
   const { length } = dependencies
+  // oxlint-disable-next-line unicorn/no-new-array
+  const inputSelectorResults: unknown[] = new Array(length)
   for (let i = 0; i < length; i++) {
     // @ts-ignore
     // apply arguments instead of spreading and mutate a local list of params for performance.
-    inputSelectorResults.push(dependencies[i].apply(null, inputSelectorArgs))
+    inputSelectorResults[i] = dependencies[i].apply(null, inputSelectorArgs)
   }
   return inputSelectorResults
 }
