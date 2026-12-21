@@ -405,17 +405,17 @@ export function weakMapMemoize<Func extends AnyFunction>(
       }
       // An unterminated node's value is `undefined`, so `!= null` skips it.
       const sameKeyResult = lastNode && lastNode.v
-      const computed = result
       if (sameKeyResult != null && resultEqualityCheck(sameKeyResult, result)) {
         result = sameKeyResult
+        if (resultsCount !== 0) resultsCount--
       } else if (
         lastResult != null &&
         lastResult !== sameKeyResult &&
         resultEqualityCheck(lastResult, result)
       ) {
         result = lastResult
+        if (resultsCount !== 0) resultsCount--
       }
-      if (result !== computed) resultsCount--
       lastResult = result
     }
 
