@@ -150,6 +150,41 @@ export interface WeakMapMemoizeOptions<Result = any> {
   maxSize?: number
 }
 
+// Walks the cache tree from `root` along `args` and creates the missing nodes.
+function getOrCreateNode(root: CacheNode<any>, args: IArguments) {
+  let cacheNode = root
+  for (let i = 0, l = args.length; i < l; i++) {
+    const arg = args[i]
+    if (
+      typeof arg === 'function' ||
+      (typeof arg === 'object' && arg !== null)
+    ) {
+      let objectCache = cacheNode.o
+      if (objectCache === null) {
+        cacheNode.o = objectCache = new WeakMap()
+      }
+      let next = objectCache.get(arg)
+      if (next === undefined) {
+        next = createCacheNode()
+        objectCache.set(arg, next)
+      }
+      cacheNode = next
+    } else {
+      let primitiveCache = cacheNode.p
+      if (primitiveCache === null) {
+        cacheNode.p = primitiveCache = new Map()
+      }
+      let next = primitiveCache.get(arg)
+      if (next === undefined) {
+        next = createCacheNode()
+        primitiveCache.set(arg, next)
+      }
+      cacheNode = next
+    }
+  }
+  return cacheNode
+}
+
 /**
  * Creates a tree of `WeakMap`-based cache nodes based on the identity of the
  * arguments it's been called with (in this case, the extracted values from your input selectors).
@@ -379,11 +414,23 @@ export function weakMapMemoize<Func extends AnyFunction>(
       }
     }
 
-    const terminatedNode = cacheNode as unknown as TerminatedCacheNode<any>
+    let terminatedNode = cacheNode as unknown as TerminatedCacheNode<any>
+    const callRoot = fnNode
 
     // Allow errors to propagate
     let result = func.apply(null, arguments as unknown as any[])
     resultsCount++
+
+    // A recursive call can flip generations while `func` runs. The node found
+    // above is then in a demoted or dropped tree, so store the result in the
+    // current tree instead, as a new tuple of the current generation.
+    if (useGenerations && fnNode !== callRoot) {
+      terminatedNode = getOrCreateNode(
+        fnNode,
+        arguments
+      ) as unknown as TerminatedCacheNode<any>
+      insertionCount++
+    }
 
     if (resultEqualityCheck) {
       // Compare first against the result for the same arguments under the

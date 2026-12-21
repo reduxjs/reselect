@@ -197,6 +197,30 @@ describe('weakMapMemoize maxSize option', () => {
     }
   )
 
+  test('a recursive call that flips generations keeps the outer result', () => {
+    const fib = weakMapMemoize(
+      (n: number): { value: number } => ({
+        value: n < 2 ? n : fib(n - 1).value + fib(n - 2).value
+      }),
+      { maxSize: 1 }
+    )
+    expect(fib(2)).toBe(fib(2))
+  })
+
+  test('nested results do not stay cached past maxSize', () => {
+    const countDown = weakMapMemoize(
+      (n: number): { n: number } => {
+        if (n > 0) countDown(n - 1)
+        return { n }
+      },
+      { maxSize: 1 }
+    )
+    countDown(30)
+    countDown.resetResultsCount()
+    countDown(0)
+    expect(countDown.resultsCount()).toBe(1)
+  })
+
   test('no maxSize: behavior is unchanged (unbounded)', () => {
     const spy = vi.fn((x: number) => ({ value: x }))
     const fn = weakMapMemoize(spy)
