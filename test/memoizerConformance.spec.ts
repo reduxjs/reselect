@@ -345,6 +345,58 @@ describe.each(MEMOIZERS)('$name conformance', entry => {
   })
 
   describe('resultEqualityCheck', () => {
+    const compareResults = { resultEqualityCheck: Object.is }
+
+    test('counts the first NaN even without a previous result', () => {
+      const memoized = entry.create(() => NaN, compareResults)
+      expect(memoized('a')).toBeNaN()
+      expect(memoized.resultsCount()).toBe(1)
+      memoized('b')
+      expect(memoized.resultsCount()).toBe(1)
+    })
+
+    test('counts each NaN when the comparison returns false', () => {
+      const memoized = entry.create(() => NaN, {
+        resultEqualityCheck: (a, b) => a === b
+      })
+      memoized('a')
+      memoized('b')
+      expect(memoized.resultsCount()).toBe(2)
+    })
+
+    test('counts equal primitives once across different keys', () => {
+      const memoized = entry.create(() => 42, compareResults)
+      memoized('a')
+      memoized('b')
+      expect(memoized.resultsCount()).toBe(1)
+    })
+
+    test('counts the same reference once across different keys', () => {
+      const result = {}
+      const memoized = entry.create(() => result, compareResults)
+      expect(memoized('a')).toBe(memoized('b'))
+      expect(memoized.resultsCount()).toBe(1)
+    })
+
+    test('counts equal primitives once with a stable first argument', () => {
+      const memoized = entry.create(() => 42, compareResults)
+      memoized('state', 'a')
+      memoized('state', 'b')
+      expect(memoized.resultsCount()).toBe(1)
+    })
+
+    test('keeps the count at zero when the comparison resets it', () => {
+      const memoized = entry.create(() => 42, {
+        resultEqualityCheck: (a, b) => {
+          memoized.resetResultsCount()
+          return Object.is(a, b)
+        }
+      })
+      memoized('a')
+      memoized('b')
+      expect(memoized.resultsCount()).toBe(0)
+    })
+
     const byValue = (a: unknown, b: unknown) =>
       (a as { value: number }).value === (b as { value: number }).value
     const create = (maxSize?: number) => {
