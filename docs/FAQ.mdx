@@ -182,6 +182,50 @@ const selectItemById = createSelector(
 )
 ```
 
+## How can I map a list using another selector?
+
+An output selector can map IDs to values calculated by a shared parameterized selector. For example, given normalized balances and prices, calculate each currency's converted balance. Pass the entity dictionaries and currency code to the inner selector so its result function only depends on the relevant numbers.
+
+```ts
+import { createSelector, lruMemoize } from 'reselect'
+
+type Balances = Record<string, { available: number }>
+type Prices = Record<string, { askPrice: number }>
+interface RootState {
+  codes: string[]
+  balances: Balances
+  prices: Prices
+}
+
+const selectLiveBalanceByCode = createSelector(
+  [
+    (balances: Balances, _prices: Prices, code: string) =>
+      balances[code].available,
+    (_balances: Balances, prices: Prices, code: string) => prices[code].askPrice
+  ],
+  (available, askPrice) => available * askPrice
+)
+
+const selectLiveBalances = createSelector(
+  [
+    (state: RootState) => state.codes,
+    (state: RootState) => state.balances,
+    (state: RootState) => state.prices
+  ],
+  (codes, balances, prices) =>
+    codes.map(code => selectLiveBalanceByCode(balances, prices, code)),
+  {
+    memoize: lruMemoize,
+    memoizeOptions: {
+      resultEqualityCheck: (a: number[], b: number[]) =>
+        a.length === b.length && a.every((value, i) => value === b[i])
+    }
+  }
+)
+```
+
+Assume the selected codes have entries in both dictionaries and state is updated immutably. A change to an unrelated price may cause the outer selector to map the codes again, while the inner selector reuses its memoized results for unchanged balances and prices. The outer selector's [`resultEqualityCheck`](./api/lruMemoize.mdx) also reuses the previous array reference when the calculated values are equal and in the same order. Changing a selected price produces a new array when the calculated balance changes.
+
 ## Can the memoization behavior be customized?
 
 Yes. The built-in `lruMemoize` memoizer works great for a lot of use cases, but it can be customized or swapped out for a different memoizer. See [these examples](./api/createSelectorCreator.mdx#customize-equalitycheck-for-lrumemoize).
