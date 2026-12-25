@@ -3,6 +3,8 @@ import { weakMapMemoize } from './weakMapMemoize'
 import type {
   Combiner,
   CreateSelectorOptions,
+  DevModeCheckFrequency,
+  DevModeChecks,
   DropFirstParameter,
   ExtractMemoizerFields,
   GetParamsFromSelectors,
@@ -25,6 +27,26 @@ import {
   ensureIsArray,
   getDependencies
 } from './utils'
+
+function resolveDevModeCheck(
+  check: 'identityFunctionCheck' | 'inputStabilityCheck',
+  directDevModeChecks: Partial<DevModeChecks> | undefined,
+  creatorDevModeChecks: Partial<DevModeChecks> | undefined
+): DevModeCheckFrequency | undefined {
+  if (
+    directDevModeChecks != null &&
+    Object.prototype.hasOwnProperty.call(directDevModeChecks, check)
+  ) {
+    return directDevModeChecks[check]
+  }
+  if (
+    creatorDevModeChecks != null &&
+    Object.prototype.hasOwnProperty.call(creatorDevModeChecks, check)
+  ) {
+    return creatorDevModeChecks[check]
+  }
+  return globalDevModeChecks[check]
+}
 
 /**
  * An instance of `createSelector`, customized with a given memoize implementation.
@@ -300,7 +322,7 @@ export function createSelectorCreator<
     : DropFirstParameter<MemoizeFunction>
 ) {
   /** options initially passed into `createSelectorCreator`. */
-  const createSelectorCreatorOptions: SetRequired<
+  const rawCreatorOptions: SetRequired<
     CreateSelectorOptions<MemoizeFunction, ArgsMemoizeFunction>,
     'memoize'
   > = typeof memoizeOrOptions === 'function'
@@ -309,6 +331,17 @@ export function createSelectorCreator<
         memoizeOptions: memoizeOptionsFromArgs
       }
     : memoizeOrOptions
+
+  let creatorDevModeChecks: Partial<DevModeChecks> | undefined
+  let createSelectorCreatorOptions = rawCreatorOptions
+  if (
+    rawCreatorOptions != null &&
+    Object.prototype.hasOwnProperty.call(rawCreatorOptions, 'devModeChecks')
+  ) {
+    const { devModeChecks, ...restOptions } = rawCreatorOptions
+    creatorDevModeChecks = devModeChecks
+    createSelectorCreatorOptions = restOptions
+  }
 
   const createSelector = <
     InputSelectors extends SelectorArray,
@@ -362,7 +395,7 @@ export function createSelectorCreator<
       resultFunc = createSelectorArgs.pop() as Combiner<InputSelectors, Result>
     } else if (typeof resultFunc === 'object') {
       // If the result func is actually an _object_, assume it's our options object
-      directlyPassedOptions = resultFunc
+      directlyPassedOptions = resultFunc ?? {}
       // and pop the real result func off
       resultFunc = createSelectorArgs.pop() as Combiner<InputSelectors, Result>
     }
@@ -383,7 +416,8 @@ export function createSelectorCreator<
       memoize,
       memoizeOptions = [],
       argsMemoize = weakMapMemoize,
-      argsMemoizeOptions = []
+      argsMemoizeOptions = [],
+      devModeChecks: directDevModeChecks
     } = combinedOptions
 
     // Simplifying assumption: it's unlikely that the first options arg of the provided memoizer
@@ -410,7 +444,8 @@ export function createSelectorCreator<
       ExtractMemoizerFields<OverrideMemoizeFunction>
 
     let firstRun = true
-    const { devModeChecks } = combinedOptions
+    const hasDevModeChecks =
+      directDevModeChecks != null || creatorDevModeChecks != null
 
     // If a selector is called with the exact same arguments we don't need to traverse our dependencies again.
     const selector = argsMemoize(
@@ -444,7 +479,7 @@ export function createSelectorCreator<
         // read once per recomputation, as before.
         if (
           (firstRun ||
-            devModeChecks !== undefined ||
+            hasDevModeChecks ||
             globalDevModeChecks.identityFunctionCheck === 'always' ||
             globalDevModeChecks.inputStabilityCheck === 'always') &&
           process.env.NODE_ENV !== 'production'
@@ -456,24 +491,19 @@ export function createSelectorCreator<
           //
           // `hasOwnProperty` rather than `??`, to keep the semantics of the spread
           // this replaces: an override that explicitly sets a check to `undefined`
-          // silences it, where `??` would fall back to the global setting. The
-          // common case has no overrides at all and reads the global directly.
-          const identityFunctionCheck =
-            devModeChecks !== undefined &&
-            Object.prototype.hasOwnProperty.call(
-              devModeChecks,
-              'identityFunctionCheck'
-            )
-              ? devModeChecks.identityFunctionCheck
-              : globalDevModeChecks.identityFunctionCheck
-          const inputStabilityCheck =
-            devModeChecks !== undefined &&
-            Object.prototype.hasOwnProperty.call(
-              devModeChecks,
-              'inputStabilityCheck'
-            )
-              ? devModeChecks.inputStabilityCheck
-              : globalDevModeChecks.inputStabilityCheck
+          // silences it, where `??` would fall back to the creator or global setting.
+          // Checking direct overrides before creator overrides preserves both
+          // partial creator configs and lazy getter evaluation.
+          const identityFunctionCheck = resolveDevModeCheck(
+            'identityFunctionCheck',
+            directDevModeChecks,
+            creatorDevModeChecks
+          )
+          const inputStabilityCheck = resolveDevModeCheck(
+            'inputStabilityCheck',
+            directDevModeChecks,
+            creatorDevModeChecks
+          )
 
           if (
             identityFunctionCheck === 'always' ||

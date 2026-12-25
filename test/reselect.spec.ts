@@ -1097,4 +1097,195 @@ describe('Dev-mode checks', () => {
       }
     }
   )
+
+  test('preserves creator devModeChecks when a selector overrides a different check', () => {
+    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const createNoStabilitySelector = createSelectorCreator({
+        memoize: weakMapMemoize,
+        devModeChecks: { inputStabilityCheck: 'never' }
+      })
+
+      const selector = createNoStabilitySelector(
+        [(state: StateA) => ({ a: state.a })],
+        input => input,
+        { devModeChecks: { identityFunctionCheck: 'never' } }
+      )
+
+      expect(selector({ a: 1 })).toEqual({ a: 1 })
+      expect(consoleSpy).not.toHaveBeenCalled()
+    } finally {
+      consoleSpy.mockRestore()
+    }
+  })
+
+  test('keeps creator always checks active when a selector overrides another check', () => {
+    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const createStrictSelector = createSelectorCreator({
+        memoize: weakMapMemoize,
+        devModeChecks: { inputStabilityCheck: 'always' }
+      })
+
+      const selector = createStrictSelector(
+        [(state: StateA) => ({ a: state.a })],
+        input => input,
+        { devModeChecks: { identityFunctionCheck: 'never' } }
+      )
+
+      selector({ a: 1 })
+      selector({ a: 2 })
+      expect(consoleSpy).toHaveBeenCalledTimes(2)
+      expect(consoleSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'An input selector returned a different result'
+        ),
+        expect.anything()
+      )
+    } finally {
+      consoleSpy.mockRestore()
+    }
+  })
+
+  test('falls back to creator devModeChecks for empty or undefined selector devModeChecks and lets direct keys override', () => {
+    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const createSilentSelector = createSelectorCreator({
+        memoize: weakMapMemoize,
+        devModeChecks: {
+          inputStabilityCheck: 'never',
+          identityFunctionCheck: 'never'
+        }
+      })
+
+      const withEmpty = createSilentSelector(
+        [(state: StateA) => ({ a: state.a })],
+        input => input,
+        { devModeChecks: {} }
+      )
+      const withUndefined = createSilentSelector(
+        [(state: StateA) => ({ a: state.a })],
+        input => input,
+        { devModeChecks: undefined }
+      )
+      withEmpty({ a: 1 })
+      withUndefined({ a: 1 })
+      expect(consoleSpy).not.toHaveBeenCalled()
+
+      // Direct key still overrides creator setting.
+      const withOverride = createSilentSelector(
+        [(state: StateA) => ({ a: state.a })],
+        input => input,
+        { devModeChecks: { inputStabilityCheck: 'once' } }
+      )
+      withOverride({ a: 1 })
+      expect(consoleSpy).toHaveBeenCalledTimes(1)
+      expect(consoleSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'An input selector returned a different result'
+        ),
+        expect.anything()
+      )
+
+      // Explicit undefined on selector still silences a creator 'always' check.
+      consoleSpy.mockClear()
+      const createAlwaysSelector = createSelectorCreator({
+        memoize: weakMapMemoize,
+        devModeChecks: { identityFunctionCheck: 'always' }
+      })
+      const withExplicitUndefined = createAlwaysSelector(
+        [(state: StateA) => state.a],
+        a => a,
+        { devModeChecks: { identityFunctionCheck: undefined } }
+      )
+      withExplicitUndefined({ a: 1 })
+      expect(consoleSpy).not.toHaveBeenCalled()
+
+      // Explicit undefined on creator is preserved when selector overrides another check.
+      const createExplicitUndefinedCreator = createSelectorCreator({
+        memoize: weakMapMemoize,
+        devModeChecks: { inputStabilityCheck: undefined }
+      })
+      const preservesCreatorUndefined = createExplicitUndefinedCreator(
+        [(state: StateA) => ({ a: state.a })],
+        input => input,
+        { devModeChecks: { identityFunctionCheck: 'never' } }
+      )
+      preservesCreatorUndefined({ a: 1 })
+      expect(consoleSpy).not.toHaveBeenCalled()
+
+      // Passing null as options does not throw and keeps creator devModeChecks.
+      const defaultWithNullOptions = createSelector(
+        [(state: StateA) => state.a],
+        a => a * 2,
+        null as any
+      )
+      expect(defaultWithNullOptions({ a: 2 })).toBe(4)
+
+      const creatorWithNullOptions = createSilentSelector(
+        [(state: StateA) => ({ a: state.a })],
+        input => input,
+        null as any
+      )
+      expect(creatorWithNullOptions({ a: 1 })).toEqual({ a: 1 })
+      expect(consoleSpy).not.toHaveBeenCalled()
+    } finally {
+      consoleSpy.mockRestore()
+    }
+  })
+
+  test('reads creator devModeChecks getters lazily, skips shadowed getters, and reads outer devModeChecks once', () => {
+    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      let creatorOuterReads = 0
+      let directOuterReads = 0
+      let creatorIdentityReads = 0
+      let creatorStabilityReads = 0
+      const createDynamicSelector = createSelectorCreator({
+        memoize: weakMapMemoize,
+        get devModeChecks() {
+          creatorOuterReads++
+          return {
+            get identityFunctionCheck() {
+              creatorIdentityReads++
+              return 'never' as const
+            },
+            get inputStabilityCheck() {
+              creatorStabilityReads++
+              return 'never' as const
+            }
+          }
+        }
+      })
+
+      const selector = createDynamicSelector(
+        [(state: StateA) => ({ a: state.a })],
+        input => input,
+        {
+          get devModeChecks() {
+            directOuterReads++
+            return { identityFunctionCheck: 'never' as const }
+          }
+        }
+      )
+
+      // Outer devModeChecks options are each read once; inner check getters are not read eagerly.
+      expect(creatorOuterReads).toBe(1)
+      expect(directOuterReads).toBe(1)
+      expect(creatorIdentityReads).toBe(0)
+      expect(creatorStabilityReads).toBe(0)
+
+      selector({ a: 1 })
+      selector({ a: 2 })
+
+      // Shadowed creator getter is never called; inherited getter is read once per recomputation.
+      expect(creatorOuterReads).toBe(1)
+      expect(directOuterReads).toBe(1)
+      expect(creatorIdentityReads).toBe(0)
+      expect(creatorStabilityReads).toBe(2)
+      expect(consoleSpy).not.toHaveBeenCalled()
+    } finally {
+      consoleSpy.mockRestore()
+    }
+  })
 })
