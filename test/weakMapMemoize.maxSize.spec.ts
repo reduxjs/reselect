@@ -44,6 +44,42 @@ describe('weakMapMemoize maxSize option', () => {
     expect(old).not.toBe(results[0])
   })
 
+  test('consecutive throwing misses still fill generations', () => {
+    const missing = new Error('missing item')
+    const fn = weakMapMemoize(
+      (id: number) => {
+        if (id < 0) throw missing
+        return { id }
+      },
+      { maxSize: 2 }
+    )
+
+    const first = fn(1)
+    // Fill the rest of this generation and the whole next one.
+    for (const id of [-1, -2, -3]) {
+      expect(() => fn(id)).toThrow(missing)
+    }
+    expect(fn.resultsCount()).toBe(1)
+    expect(fn(1)).not.toBe(first)
+    expect(fn.resultsCount()).toBe(2)
+  })
+
+  test('a throwing result comparison also counts toward maxSize', () => {
+    const read = vi.fn((id: number) => ({ id }))
+    const fn = weakMapMemoize(read, {
+      maxSize: 1,
+      resultEqualityCheck: (a, b) => {
+        if (b.id < 0) throw new Error('invalid item')
+        return a.id === b.id
+      }
+    })
+
+    fn(1)
+    expect(() => fn(-1)).toThrow('invalid item')
+    fn(1)
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
   test('a hit in the previous generation is promoted and survives the next flip', () => {
     const spy = vi.fn((x: number) => ({ value: x }))
     const fn = weakMapMemoize(spy, { maxSize: 4 })
