@@ -233,8 +233,7 @@ export function weakMapMemoize<Func extends AnyFunction>(
   const { resultEqualityCheck, maxSize } = options
 
   // Generational bounding for `maxSize`: `prevNode` holds the demoted cache
-  // tree, `insertionCount` counts tuples added to the current tree. Reaching
-  // `maxSize` flips generations at the end of that call.
+  // tree, `insertionCount` counts tuples added to the current tree.
   const useGenerations = maxSize !== undefined
   if (useGenerations && (!Number.isInteger(maxSize) || maxSize < 1)) {
     throw new TypeError(
@@ -256,9 +255,7 @@ export function weakMapMemoize<Func extends AnyFunction>(
 
   let hasWarnedAboutCacheSize = false
 
-  // Flip generations at the end of a call that cached something, never during
-  // a walk, so a flip can never happen while pointers into the tree being
-  // demoted are still live. The hit path never reaches this.
+  // Finish probing both generations before demoting the current tree.
   function maybeFlipGenerations() {
     if (insertionCount >= (maxSize as number)) {
       prevNode = fnNode
@@ -381,7 +378,14 @@ export function weakMapMemoize<Func extends AnyFunction>(
 
     const terminatedNode = cacheNode as unknown as TerminatedCacheNode<any>
 
-    // Allow errors to propagate
+    // The path already occupies space even if the function or the result
+    // comparison throws. Rotate before calling either, keeping this lookup's
+    // root for the comparison and its leaf for the result.
+    const currentRoot = fnNode
+    if (useGenerations) {
+      maybeFlipGenerations()
+    }
+
     let result = func.apply(null, arguments as unknown as any[])
     resultsCount++
 
@@ -394,7 +398,7 @@ export function weakMapMemoize<Func extends AnyFunction>(
       // against another key's result. When that finds no equal result, compare
       // against the previous miss, which covers a stable first argument with a
       // later argument changing.
-      const firstNode = getChild(fnNode, arguments[0])
+      const firstNode = getChild(currentRoot, arguments[0])
       if (firstNode !== currentFirstNode) {
         previousFirstNode = currentFirstNode
         currentFirstNode = firstNode
@@ -421,9 +425,6 @@ export function weakMapMemoize<Func extends AnyFunction>(
 
     terminatedNode.s = TERMINATED
     terminatedNode.v = result
-    if (useGenerations) {
-      maybeFlipGenerations()
-    }
     return result
   }
 
