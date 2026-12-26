@@ -64,4 +64,42 @@ describe('createSelectorCreator', () => {
     expectTypeOf(makeSelectTodoCount()).returns.toEqualTypeOf<number>()
     expectTypeOf(makeSelectTodoCount()(state)).toEqualTypeOf<number>()
   })
+
+  test('requires an argument needed by any input selector, in either order', () => {
+    const selectTodo = (state: RootState, index = 0) => state.todos[index]
+    const selectAlert = (state: RootState, index: number) => state.alerts[index]
+
+    const first = createSelector([selectTodo, selectAlert], (todo, alert) => ({
+      todo,
+      alert
+    }))
+    const second = createSelector([selectAlert, selectTodo], (alert, todo) => ({
+      todo,
+      alert
+    }))
+
+    expectTypeOf(first).parameters.toEqualTypeOf<[RootState, number]>()
+    expectTypeOf(second).parameters.toEqualTypeOf<[RootState, number]>()
+  })
+
+  test('keeps trailing arguments optional when no input requires them', () => {
+    const selectTodos = (state: RootState, start = 0, end?: number) =>
+      state.todos.slice(start, end)
+    const selectAlert = (state: RootState, index: number) => state.alerts[index]
+    const select = createSelector(
+      [selectTodos, selectAlert],
+      (todos, alert) => ({
+        todos,
+        alert
+      })
+    )
+
+    expectTypeOf(select).parameters.toEqualTypeOf<
+      [RootState, number, number?]
+    >()
+    const optional = createSelector([selectTodos], todos => todos.length)
+    expectTypeOf(optional).parameters.toEqualTypeOf<
+      [RootState, number?, number?]
+    >()
+  })
 })

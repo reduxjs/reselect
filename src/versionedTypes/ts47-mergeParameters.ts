@@ -83,20 +83,46 @@ type Intersect<
     : Acc & Tuple[number]
 
 /**
+ * Even a shorter selector can require a parameter the longest one defaults.
+ * Find the number of required positions across all inputs, then take that
+ * prefix from the required tuple and keep the original optional tail.
+ * MergeTuples fills in the values by intersecting the inputs.
+ *
+ * @internal
+ */
+type WithRequiredPrefix<
+  Longest extends unknown[],
+  Inputs extends unknown[],
+  Prefix extends unknown[] = []
+> =
+  Extract<Inputs, [...Prefix, unknown, ...unknown[]]> extends never
+    ? Longest extends [...Partial<Prefix>, ...infer Tail]
+      ? Required<Longest> extends [
+          ...infer Head extends Prefix,
+          ...Required<Tail>
+        ]
+        ? [...Head, ...Tail]
+        : [...Prefix, ...Tail]
+      : Longest
+    : WithRequiredPrefix<Longest, Inputs, [...Prefix, unknown]>
+
+/**
  * Merges a tuple of arrays into a single tuple, intersecting types at each index.
  *
  * @template ArrayOfTuples An array of tuples.
- * @template LongestArray The longest array in ArrayOfTuples.
+ * @template Longest The longest array in ArrayOfTuples.
+ * @template Shape The tuple with the combined required and optional positions.
  *
  * @internal
  */
 type MergeTuples<
   ArrayOfTuples extends readonly unknown[][],
-  LongestArray extends unknown[] = LongestTuple<ArrayOfTuples>
+  Longest extends unknown[] = LongestTuple<ArrayOfTuples>,
+  Shape extends unknown[] = Longest extends Required<Longest>
+    ? Longest
+    : WithRequiredPrefix<Longest, ArrayOfTuples[number]>
 > = {
-  [Index in keyof LongestArray]: Intersect<
-    ElementsAtGivenIndex<ArrayOfTuples, Index>
-  >
+  [Index in keyof Shape]: Intersect<ElementsAtGivenIndex<ArrayOfTuples, Index>>
 }
 
 /**
