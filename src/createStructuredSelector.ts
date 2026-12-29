@@ -140,8 +140,8 @@ export type TypedStructuredSelectorCreator<RootState = any> =
    * // The result function in the following selector
    * // is simply building an object from the input selectors
    * const structuredSelector = createSelector(selectA, selectB, (a, b) => ({
-   *   a,
-   *   b
+   *   x: a,
+   *   y: b
    * }))
    *
    * const result = structuredSelector({ a: 1, b: 2 }) // will produce { x: 1, y: 2 }
@@ -288,8 +288,8 @@ export interface StructuredSelectorCreator<StateType = any> {
    * // The result function in the following selector
    * // is simply building an object from the input selectors
    * const structuredSelector = createSelector(selectA, selectB, (a, b) => ({
-   *   a,
-   *   b
+   *   x: a,
+   *   y: b
    * }))
    *
    * const result = structuredSelector({ a: 1, b: 2 }) // will produce { x: 1, y: 2 }
