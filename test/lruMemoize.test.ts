@@ -236,6 +236,21 @@ describe(lruMemoize, () => {
     }
   })
 
+  test('does not count a result when resultEqualityCheck throws', () => {
+    const memoized = lruMemoize((id: number) => id, {
+      resultEqualityCheck: vi.fn(Object.is).mockImplementationOnce(() => {
+        throw new Error('comparison failed')
+      })
+    })
+
+    expect(memoized(1)).toBe(1)
+    expect(() => memoized(2)).toThrow('comparison failed')
+    expect(memoized.resultsCount()).toBe(1)
+
+    expect(memoized(2)).toBe(2)
+    expect(memoized.resultsCount()).toBe(2)
+  })
+
   test('updates the cache key even if resultEqualityCheck is a hit', () => {
     const selector = vi.fn(x => x)
     const equalityCheck = vi.fn((a, b) => a === b)

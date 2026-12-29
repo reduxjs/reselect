@@ -168,7 +168,7 @@ export function lruMemoize<Func extends AnyFunction>(
     // apply arguments instead of spreading for performance.
     // @ts-ignore
     let value = func.apply(null, arguments) as ReturnType<Func>
-    resultsCount++
+    let isNewResult = true
 
     if (resultEqualityCheck) {
       // `func` may have cleared the cache or called `memoized` again.
@@ -178,11 +178,13 @@ export function lruMemoize<Func extends AnyFunction>(
       for (let j = 0; j < latestSize; j++) {
         if (resultEqualityCheck(latest[j].value as ReturnType<Func>, value)) {
           value = latest[j].value as ReturnType<Func>
-          resultsCount !== 0 && resultsCount--
+          isNewResult = false
           break
         }
       }
     }
+
+    if (isNewResult) resultsCount++
 
     const target = entries
     let i = target.length
