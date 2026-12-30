@@ -170,6 +170,33 @@ describe('weakMapMemoize maxSize option', () => {
     expect(fn(5)).toBe(fn(3))
   })
 
+  test('resultEqualityCheck still matches the same key when a flip falls between two keys', () => {
+    const func = vi.fn((state: Record<string, number>, key: string) => [
+      state[key]
+    ])
+    const fn = weakMapMemoize(func, {
+      // Room for every key, but not a multiple of their number, so
+      // generations flip partway through reading a state.
+      maxSize: 4,
+      resultEqualityCheck: (a, b) => a[0] === b[0]
+    })
+    const keys = ['a', 'b', 'c']
+    let state: Record<string, number> = { a: 1, b: 2, c: 3 }
+    const first = keys.map(key => fn(state, key))
+
+    for (let update = 1; update <= 8; update++) {
+      state = { ...state, unrelated: update }
+      keys.forEach((key, i) => expect(fn(state, key)).toBe(first[i]))
+    }
+    expect(func).toHaveBeenCalledTimes(27)
+    expect(fn.resultsCount()).toBe(3)
+
+    state = { ...state, b: 20 }
+    expect(fn(state, 'a')).toBe(first[0])
+    expect(fn(state, 'b')).toEqual([20])
+    expect(fn(state, 'c')).toBe(first[2])
+  })
+
   test.skipIf(typeof globalThis.gc !== 'function')(
     'results dropped by a generation flip are garbage collected',
     async () => {

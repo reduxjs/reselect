@@ -56,6 +56,12 @@ interface TerminatedCacheNode<T> {
 
 type CacheNode<T> = TerminatedCacheNode<T> | UnterminatedCacheNode<T>
 
+/**
+ * The cache nodes of one first argument: in the current generation, and in the
+ * previous one if `maxSize` has demoted it.
+ */
+type FirstNodes = [current?: CacheNode<any>, demoted?: CacheNode<any>]
+
 function createCacheNode<T>(): CacheNode<T> {
   return {
     s: UNTERMINATED,
@@ -247,9 +253,11 @@ export function weakMapMemoize<Func extends AnyFunction>(
   // `resultEqualityCheck` compares against the same key under the previous
   // first argument, then against the result of the previous miss. These hold
   // the cache nodes for the last two distinct first arguments and the
-  // previous computed result. They are only assigned when that option is set.
-  let currentFirstNode: CacheNode<any> | undefined
-  let previousFirstNode: CacheNode<any> | undefined
+  // previous computed result. With `maxSize`, a first argument can have a node
+  // in each generation, so each pair is its current node and its demoted one.
+  // They are only assigned when that option is set.
+  let currentFirstNodes: FirstNodes = []
+  let previousFirstNodes: FirstNodes = []
   let lastResult: ReturnType<Func> | undefined
 
   let resultsCount = 0
@@ -395,16 +403,25 @@ export function weakMapMemoize<Func extends AnyFunction>(
       // against the previous miss, which covers a stable first argument with a
       // later argument changing.
       const firstNode = getChild(fnNode, arguments[0])
-      if (firstNode !== currentFirstNode) {
-        previousFirstNode = currentFirstNode
-        currentFirstNode = firstNode
-      }
-      let lastNode = previousFirstNode
-      for (let i = 1; i < length && lastNode !== undefined; i++) {
-        lastNode = getChild(lastNode, arguments[i])
+      if (firstNode !== currentFirstNodes[0]) {
+        const demotedNode =
+          prevNode === null ? undefined : getChild(prevNode, arguments[0])
+        // After a flip, the same first argument gets a new node. That is not a
+        // new first argument, so the previous one stays.
+        if (demotedNode !== currentFirstNodes[0]) {
+          previousFirstNodes = currentFirstNodes
+        }
+        currentFirstNodes = [firstNode, demotedNode]
       }
       // An unterminated node's value is `undefined`, so `!= null` skips it.
-      const sameKeyResult = lastNode && lastNode.v
+      let sameKeyResult: ReturnType<Func> | undefined
+      for (let n = 0; n < 2 && sameKeyResult == null; n++) {
+        let lastNode = previousFirstNodes[n]
+        for (let i = 1; i < length && lastNode !== undefined; i++) {
+          lastNode = getChild(lastNode, arguments[i])
+        }
+        sameKeyResult = lastNode && lastNode.v
+      }
       const computed = result
       if (sameKeyResult != null && resultEqualityCheck(sameKeyResult, result)) {
         result = sameKeyResult
@@ -431,7 +448,9 @@ export function weakMapMemoize<Func extends AnyFunction>(
     fnNode = createCacheNode()
     prevNode = null
     insertionCount = 0
-    currentFirstNode = previousFirstNode = lastResult = undefined
+    currentFirstNodes = []
+    previousFirstNodes = []
+    lastResult = undefined
     memoized.resetResultsCount()
     if (process.env.NODE_ENV !== 'production') {
       hasWarnedAboutCacheSize = false
